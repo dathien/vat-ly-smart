@@ -33,6 +33,7 @@ import {
   ClassGroup,
   ExamPaper,
   ExamResult,
+  ExamSet,
   NavSectionId,
   QuestionItem,
   SavedLabSnapshot,
@@ -138,6 +139,9 @@ export default function App() {
       };
     });
   });
+  const [examSets, setExamSets] = useState<ExamSet[]>(() =>
+    loadStored<ExamSet[]>('pls2026_exam_sets', [])
+  );
   const [results, setResults] = useState<ExamResult[]>(() =>
     loadStored('pls2026_results', INITIAL_RESULTS)
   );
@@ -163,6 +167,9 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('pls2026_exams', JSON.stringify(exams));
   }, [exams]);
+  useEffect(() => {
+    localStorage.setItem('pls2026_exam_sets', JSON.stringify(examSets));
+  }, [examSets]);
   useEffect(() => {
     localStorage.setItem('pls2026_results', JSON.stringify(results));
   }, [results]);
@@ -326,11 +333,69 @@ export default function App() {
               setQuestions((p) => p.filter((item) => item.id !== id))
             }
             exams={exams}
+            examSets={examSets}
             onAddExam={(ex) => setExams((p) => [ex, ...p])}
+            onAddExamBatch={(newExams, newSet) => {
+              setExams((p) => [...newExams, ...p]);
+              if (newSet) {
+                setExamSets((s) => [newSet, ...s]);
+              }
+            }}
+            onAppendToExamSet={(setId, newExams) => {
+              setExams((p) => [...newExams, ...p]);
+              setExamSets((s) =>
+                s.map((item) => {
+                  if (item.id !== setId) return item;
+                  const extraIds = newExams.map((e) => e.id);
+                  const extraCodes = newExams.map((e) => e.examCode || '');
+                  return {
+                    ...item,
+                    examIds: [...item.examIds, ...extraIds],
+                    codes: [...item.codes, ...extraCodes],
+                    updatedAt: new Date().toISOString().slice(0, 10),
+                  };
+                })
+              );
+            }}
             onUpdateExam={(updated) =>
               setExams((p) => p.map((ex) => (ex.id === updated.id ? updated : ex)))
             }
-            onDeleteExam={(id) => setExams((p) => p.filter((e) => e.id !== id))}
+            onUpdateExamSet={(updatedSet) =>
+              setExamSets((s) => s.map((item) => (item.id === updatedSet.id ? updatedSet : item)))
+            }
+            onDeleteExam={(id) => {
+              setExams((p) => p.filter((e) => e.id !== id));
+              setExamSets((s) =>
+                s
+                  .map((setItem) => {
+                    const idx = setItem.examIds.indexOf(id);
+                    if (idx === -1) return setItem;
+                    const nextIds = setItem.examIds.filter((eid) => eid !== id);
+                    const nextCodes = setItem.codes.filter((_, ci) => ci !== idx);
+                    return { ...setItem, examIds: nextIds, codes: nextCodes };
+                  })
+                  .filter((setItem) => setItem.examIds.length > 0)
+              );
+            }}
+            onDeleteExamsBatch={(ids, removeSetId) => {
+              const idSet = new Set(ids);
+              setExams((p) => p.filter((e) => !idSet.has(e.id)));
+              setExamSets((s) =>
+                s
+                  .filter((setItem) => setItem.id !== removeSetId)
+                  .map((setItem) => {
+                    const pairs = setItem.examIds
+                      .map((eid, idx) => ({ eid, code: setItem.codes[idx] || '' }))
+                      .filter((pair) => !idSet.has(pair.eid));
+                    return {
+                      ...setItem,
+                      examIds: pairs.map((p) => p.eid),
+                      codes: pairs.map((p) => p.code),
+                    };
+                  })
+                  .filter((setItem) => setItem.examIds.length > 0)
+              );
+            }}
             results={results}
             onAddResult={(r) => setResults((p) => [r, ...p])}
             students={students}

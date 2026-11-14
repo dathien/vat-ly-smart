@@ -261,6 +261,39 @@ export interface ExamSpecRow {
   questionNumbers?: string;
 }
 
+export interface ExamShuffleConfig {
+  examSetId: string;
+  baseExamId: string;
+  seed: string;
+  salt: number;
+  variantIndex: number;
+  questionOrder: string[];
+  optionOrders: Record<string, number[]>;
+  statementOrders: Record<string, number[]>;
+  lockedOptionQuestionIds: string[];
+  lockedStatementQuestionIds: string[];
+  fingerprint: string;
+}
+
+export interface ExamSet {
+  id: string;
+  title: string;
+  subject?: string;
+  grade: GradeLevel;
+  semester?: 1 | 2 | 'Cả năm';
+  examType?: ExamType;
+  durationMinutes: number;
+  totalScore: number;
+  startCode: string;
+  codes: string[];
+  examIds: string[];
+  baseQuestionIds: string[];
+  createdAt: string;
+  updatedAt?: string;
+  locked?: boolean;
+  specialShuffleNotes?: string[];
+}
+
 export interface ExamPaper {
   id: string;
   title: string;
@@ -269,6 +302,7 @@ export interface ExamPaper {
   semester?: 1 | 2 | 'Cả năm';
   examType?: ExamType;
   examCode?: string;
+  examSetId?: string;
   durationMinutes: number;
   createdAt: string;
   updatedAt?: string;
@@ -288,6 +322,8 @@ export interface ExamPaper {
   locked?: boolean;
   parentExamId?: string;
   versionLabel?: string;
+  shuffleMeta?: ExamShuffleConfig;
+  specialShuffleNotes?: string[];
 }
 
 export type TeachingBoardTool =

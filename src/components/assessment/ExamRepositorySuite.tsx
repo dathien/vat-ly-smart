@@ -12,10 +12,13 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  FileArchive,
   FilePlus2,
   FileSpreadsheet,
   Info,
+  Layers,
   Lock,
+  Plus,
   Printer,
   RotateCcw,
   Save,
@@ -27,12 +30,23 @@ import {
 import {
   CognitiveLevel,
   ExamPaper,
+  ExamSet,
   ExamType,
   GradeLevel,
   QuestionFormat,
   QuestionItem,
   UserAccount,
 } from '../../types/physics';
+import {
+  buildMasterAnswerKeyMatrix,
+  buildSequentialExamCodes,
+  checkVariantEquivalency,
+  formatCodePreviewList,
+  generateMultiCodeExamSet,
+  sortExamsByCode,
+  stripOptionPrefix,
+  validateMultiCodeSetup,
+} from '../../utils/examShuffleEngine';
 import {
   EXAM_TYPE_LABELS,
   cloneQuestionItem,
@@ -47,7 +61,21 @@ import {
   syncExamOnSave,
   validateExamCompleteness,
 } from '../../utils/examSync';
-import { DocxExportMode, exportExamToDocx, printExamA4 } from '../../utils/exportUtils';
+import {
+  DocxExportMode,
+  exportExamSetDocxZip,
+  exportExamSetPackageZip,
+  exportExamToDocx,
+  exportExamToPdfFile,
+  exportMasterAnswerKeyToDocx,
+  exportMasterAnswerKeyToPdfFile,
+  exportMasterAnswerKeyToXlsx,
+  exportMergedExamSetToDocx,
+  exportMergedExamSetToPdfFile,
+  printExamA4,
+  printExamSetA4,
+  printMasterAnswerKeyA4,
+} from '../../utils/exportUtils';
 import { MathFormula, MathText } from '../common/MathText';
 import { PhysicsMathEditor } from '../common/PhysicsMathEditor';
 import { PhysicsRichEditor } from '../common/PhysicsRichEditor';
@@ -64,13 +92,19 @@ import {
 interface ExamRepositorySuiteProps {
   currentUser: UserAccount;
   exams: ExamPaper[];
+  examSets?: ExamSet[];
   bankQuestions: QuestionItem[];
   onAddExam: (exam: ExamPaper) => void;
+  onAddExamBatch?: (newExams: ExamPaper[], newSet?: ExamSet) => void;
+  onAppendToExamSet?: (setId: string, newExams: ExamPaper[]) => void;
   onUpdateExam: (exam: ExamPaper) => void;
+  onUpdateExamSet?: (updatedSet: ExamSet) => void;
   onDeleteExam: (id: string) => void;
+  onDeleteExamsBatch?: (ids: string[], removeSetId?: string) => void;
 }
 
 type ViewTab = 'paper' | 'answers' | 'solutions' | 'matrix' | 'specs' | 'info';
+type SetViewTab = 'codes' | 'master-key' | 'add-codes';
 
 const LEVEL_LABELS: Record<CognitiveLevel, string> = {
   'nhan-biet': 'Nhận biết',
@@ -112,16 +146,24 @@ function createBlankExamQuestion(format: QuestionFormat, grade: GradeLevel): Que
 export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
   currentUser,
   exams,
+  examSets = [],
   bankQuestions,
   onAddExam,
+  onAddExamBatch,
+  onAppendToExamSet,
   onUpdateExam,
+  onUpdateExamSet,
   onDeleteExam,
+  onDeleteExamsBatch,
 }) => {
   const isTeacher = currentUser.role === 'teacher';
 
   // Top-level inline mode (NO popups/modals)
-  const [mode, setMode] = useState<'list' | 'view' | 'edit'>('list');
+  const [mode, setMode] = useState<'list' | 'set-view' | 'view' | 'edit'>('list');
   const [activeExamId, setActiveExamId] = useState<string | null>(null);
+  const [activeSetId, setActiveSetId] = useState<string | null>(null);
+  const [activeSetTab, setActiveSetTab] = useState<SetViewTab>('codes');
+  const [selectedVariantIds, setSelectedVariantIds] = useState<string[]>([]);
   const [viewTab, setViewTab] = useState<ViewTab>('paper');
   const [showAnswersInPaper, setShowAnswersInPaper] = useState(false);
 
@@ -133,10 +175,16 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
 
   // Inline card panels & notifications (NO popups)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteSetId, setConfirmDeleteSetId] = useState<string | null>(null);
+  const [confirmDeleteSelectedInSet, setConfirmDeleteSelectedInSet] = useState(false);
   const [wordMenuExamId, setWordMenuExamId] = useState<string | null>(null);
   const [showViewWordBar, setShowViewWordBar] = useState(false);
   const [inlineNotice, setInlineNotice] = useState<{ text: string; actionExamId?: string } | null>(null);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [masterKeyCodeFilter, setMasterKeyCodeFilter] = useState<string>('');
+  const [addCodeCountInput, setAddCodeCountInput] = useState<string>('2');
+  const [addCodeStartInput, setAddCodeStartInput] = useState<string>('111');
+  const [isAddingCodes, setIsAddingCodes] = useState(false);
 
   // Exam Editor state
   const [sourceExamForEdit, setSourceExamForEdit] = useState<ExamPaper | null>(null);
@@ -155,9 +203,33 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
     setTimeout(() => setInlineNotice(null), 6000);
   };
 
-  const filteredExams = useMemo(() => {
+  // Suppress unused warning when onUpdateExamSet isn't invoked in read-only scenarios
+  void onUpdateExamSet;
+
+  const setExamIdLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    examSets.forEach((s) => s.examIds.forEach((eid) => map.set(eid, s.id)));
+    return map;
+  }, [examSets]);
+
+  const filteredExamSets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return examSets.filter((s) => {
+      if (filterGrade !== 'all' && s.grade !== filterGrade) return false;
+      if (filterType !== 'all' && (s.examType || 'on-tap') !== filterType) return false;
+      if (filterSemester !== 'all' && String(s.semester ?? '') !== filterSemester) return false;
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        s.codes.some((c) => c.toLowerCase().includes(q))
+      );
+    });
+  }, [examSets, searchQuery, filterGrade, filterType, filterSemester]);
+
+  const filteredStandaloneExams = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return exams.filter((ex) => {
+      if (ex.examSetId && setExamIdLookup.has(ex.id)) return false;
       if (filterGrade !== 'all' && ex.grade !== filterGrade) return false;
       if (filterType !== 'all' && (ex.examType || 'on-tap') !== filterType) return false;
       if (filterSemester !== 'all') {
@@ -171,15 +243,42 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
         (ex.teacherNote || '').toLowerCase().includes(q)
       );
     });
-  }, [exams, searchQuery, filterGrade, filterType, filterSemester]);
+  }, [exams, setExamIdLookup, searchQuery, filterGrade, filterType, filterSemester]);
 
   const activeExam = useMemo(
     () => exams.find((e) => e.id === activeExamId) || null,
     [exams, activeExamId]
   );
 
+  const activeSet = useMemo(
+    () => examSets.find((s) => s.id === activeSetId) || null,
+    [examSets, activeSetId]
+  );
+
+  const activeSetVariants = useMemo(() => {
+    if (!activeSet) return [];
+    const idSet = new Set(activeSet.examIds);
+    return sortExamsByCode(exams.filter((e) => idSet.has(e.id) || e.examSetId === activeSet.id));
+  }, [activeSet, exams]);
+
+  const openSetView = (setItem: ExamSet, initialTab: SetViewTab = 'codes') => {
+    setActiveSetId(setItem.id);
+    setActiveSetTab(initialTab);
+    setSelectedVariantIds([]);
+    setConfirmDeleteSelectedInSet(false);
+    setMasterKeyCodeFilter('');
+    const numericCodes = setItem.codes
+      .filter((c) => /^\d+$/.test(c))
+      .map((c) => Number.parseInt(c, 10));
+    const maxCode = numericCodes.length > 0 ? Math.max(...numericCodes) : 100;
+    const width = setItem.startCode?.length || 3;
+    setAddCodeStartInput(String(maxCode + 1).padStart(width, '0'));
+    setMode('set-view');
+  };
+
   const openViewExam = (exam: ExamPaper, initialTab: ViewTab = 'paper') => {
     setActiveExamId(exam.id);
+    if (exam.examSetId) setActiveSetId(exam.examSetId);
     setViewTab(initialTab);
     setShowAnswersInPaper(false);
     setShowViewWordBar(false);
@@ -223,6 +322,67 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
     notify(`Đã nhân bản đề "${exam.title}" thành đề độc lập mới.`, cloned.id);
   };
 
+  const handleDuplicateExamSet = (setItem: ExamSet) => {
+    const idSet = new Set(setItem.examIds);
+    const sourceVariants = sortExamsByCode(
+      exams.filter((e) => idSet.has(e.id) || e.examSetId === setItem.id)
+    );
+    if (sourceVariants.length === 0) return;
+
+    const width = setItem.startCode?.length || 3;
+    const existingCodeNums = exams
+      .map((e) => e.examCode?.trim() || '')
+      .concat(examSets.flatMap((s) => s.codes))
+      .filter((c) => /^\d+$/.test(c))
+      .map((c) => Number.parseInt(c, 10));
+    const maxExisting = existingCodeNums.length > 0 ? Math.max(...existingCodeNums) : 100;
+    const newStartCode = String(Math.max(101, maxExisting + 1)).padStart(width, '0');
+    const newCodes = buildSequentialExamCodes(newStartCode, sourceVariants.length);
+
+    const newSetId = `set-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nowStamp = new Date().toISOString().slice(0, 10);
+    const baseSetTitle = setItem.title.includes('(Bản sao)')
+      ? setItem.title
+      : `${setItem.title} (Bản sao)`;
+
+    const clonedVariants: ExamPaper[] = sourceVariants.map((variant, idx) => {
+      const code = newCodes[idx];
+      const cloned = duplicateExamPaper(variant, bankQuestions);
+      return {
+        ...cloned,
+        id: `exam-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        title: `${baseSetTitle} - Mã đề ${code}`,
+        examCode: code,
+        examSetId: newSetId,
+        createdAt: nowStamp,
+        locked: false,
+        shuffleMeta: variant.shuffleMeta
+          ? { ...variant.shuffleMeta, examSetId: newSetId }
+          : undefined,
+      };
+    });
+
+    const newSet: ExamSet = {
+      ...setItem,
+      id: newSetId,
+      title: baseSetTitle,
+      createdAt: nowStamp,
+      startCode: newStartCode,
+      codes: newCodes,
+      examIds: clonedVariants.map((v) => v.id),
+      locked: false,
+    };
+
+    if (onAddExamBatch) {
+      onAddExamBatch(clonedVariants, newSet);
+    } else {
+      clonedVariants.forEach((v) => onAddExam(v));
+    }
+    notify(
+      `Đã nhân bản bộ đề "${setItem.title}" thành "${baseSetTitle}" (${newCodes[0]} – ${newCodes[newCodes.length - 1]}).`
+    );
+  };
+
   const handleDocxExport = async (exam: ExamPaper, exportMode: DocxExportMode) => {
     setIsExportingDocx(true);
     try {
@@ -247,13 +407,13 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
 
     return (
       <div className="pls-a4-sheet space-y-5 text-slate-900">
-        {/* A4 Header */}
+        {/* A4 Header (Official school format without app branding) */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 pb-4 border-b-2 border-slate-800">
           <div className="sm:col-span-5 text-center space-y-1">
             <div className="text-sm font-bold uppercase tracking-wide text-slate-800">
-              TRƯỜNG THPT — TỔ VẬT LÝ
+              TRƯỜNG THPT
             </div>
-            <div className="text-sm font-semibold text-slate-600">PHYSICS LAB SMART 2026</div>
+            <div className="text-sm font-bold uppercase text-slate-800">TỔ VẬT LÝ</div>
             {exam.examCode && (
               <div className="inline-block mt-1 px-3 py-0.5 border border-slate-800 text-sm font-bold font-mono">
                 MÃ ĐỀ: {exam.examCode}
@@ -348,7 +508,7 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
                             <span className="font-bold text-slate-800 shrink-0">
                               {String.fromCharCode(65 + oi)}.
                             </span>
-                            <MathText content={opt || '—'} className="flex-1" />
+                            <MathText content={stripOptionPrefix(opt, 'trac-nghiem') || '—'} className="flex-1" />
                           </div>
                         );
                       })}
@@ -358,7 +518,7 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
                   {q.format === 'dung-sai' && q.options && (
                     <div className="space-y-1.5 pt-1">
                       {q.options.map((stmt, si) => {
-                        const clean = stmt.replace(/^[a-d]\)\s*/i, '');
+                        const clean = stripOptionPrefix(stmt, 'dung-sai');
                         const isTrue = !!q.trueFalseAnswers?.[si];
                         return (
                           <div
@@ -412,12 +572,622 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
     );
   };
 
+  // ==================== MODE 1B: SET VIEW (MULTI-CODE MANAGEMENT WORKSPACE) ====================
+  if (mode === 'set-view' && activeSet) {
+    const targetVariants =
+      selectedVariantIds.length > 0
+        ? activeSetVariants.filter((v) => selectedVariantIds.includes(v.id))
+        : activeSetVariants;
+    const masterMatrix = buildMasterAnswerKeyMatrix(
+      activeSetVariants,
+      bankQuestions,
+      activeSet.title
+    );
+    const filteredKeyCodes = masterKeyCodeFilter.trim()
+      ? masterMatrix.codes.filter((c) =>
+          c.toLowerCase().includes(masterKeyCodeFilter.trim().toLowerCase())
+        )
+      : masterMatrix.codes;
+
+    const addCodeValidation = validateMultiCodeSetup(
+      addCodeCountInput,
+      addCodeStartInput,
+      exams,
+      examSets
+    );
+
+    const handleAddSupplementalCodes = async () => {
+      if (!addCodeValidation.valid || isAddingCodes || activeSetVariants.length === 0) return;
+      setIsAddingCodes(true);
+      try {
+        const refExam = activeSetVariants[0];
+        const refQs = resolveExamQuestions(refExam, bankQuestions);
+        const existingFps = new Set<string>(
+          activeSetVariants
+            .map((v) => v.shuffleMeta?.fingerprint || '')
+            .filter(Boolean)
+        );
+        const res = await generateMultiCodeExamSet({
+          baseExam: refExam,
+          baseQuestions: refQs,
+          codes: addCodeValidation.codes,
+          examSetId: activeSet.id,
+          existingFingerprints: existingFps,
+          yieldBetweenCodes: true,
+        });
+        if (onAppendToExamSet) {
+          onAppendToExamSet(activeSet.id, res.variants);
+        } else {
+          res.variants.forEach((v) => onAddExam(v));
+        }
+        notify(
+          `Đã tạo bổ sung ${res.variants.length} mã đề (${formatCodePreviewList(
+            addCodeValidation.codes
+          )}) cho bộ đề "${activeSet.title}".`
+        );
+        setActiveSetTab('codes');
+      } finally {
+        setIsAddingCodes(false);
+      }
+    };
+
+    const copyMasterKeyTable = () => {
+      const headerLine = ['Phần', 'Câu', ...filteredKeyCodes.map((c) => `Mã ${c}`)].join('\t');
+      const bodyLines = masterMatrix.rows.map((r) =>
+        [`Phần ${r.part}`, `Câu ${r.partQuestionNum}`, ...filteredKeyCodes.map((c) => r.answersByCode[c])].join('\t')
+      );
+      const text = [headerLine, ...bodyLines].join('\n');
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        void navigator.clipboard.writeText(text);
+        notify('Đã sao chép Bảng đáp án tổng hợp vào bộ nhớ tạm (có thể dán trực tiếp vào Excel/Word).');
+      }
+    };
+
+    return (
+      <div className="space-y-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-sky-700">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-indigo-50 text-indigo-800 text-xs font-bold">
+                  <Layers className="w-3.5 h-3.5" /> Bộ đề {activeSetVariants.length} mã đề
+                </span>
+                <span>Môn {activeSet.subject || 'Vật lý'} {activeSet.grade}</span>
+                <span>·</span>
+                <span>{activeSet.durationMinutes} phút</span>
+                <span>·</span>
+                <span>{activeSet.totalScore} điểm</span>
+              </div>
+              <h1 className="pls-page-title text-slate-900">{activeSet.title}</h1>
+              <div className="text-xs text-slate-600">
+                Dải mã đề:{' '}
+                <strong className="font-mono text-indigo-800">
+                  {formatCodePreviewList(activeSetVariants.map((v) => v.examCode || ''))}
+                </strong>{' '}
+                · Ngày tạo: {activeSet.createdAt}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isTeacher && (
+                <button
+                  type="button"
+                  onClick={() => handleDuplicateExamSet(activeSet)}
+                  className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-800 pls-btn font-semibold hover:bg-indigo-100"
+                >
+                  <Copy className="w-4 h-4" /> Nhân bản bộ đề
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMode('list')}
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 pls-btn font-semibold hover:bg-slate-50"
+              >
+                <ArrowLeft className="w-4 h-4" /> Quay lại Kho đề
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={() => setActiveSetTab('codes')}
+              className={`inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl text-sm font-bold ${
+                activeSetTab === 'codes' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Layers className="w-4 h-4" /> Danh sách mã đề ({activeSetVariants.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSetTab('master-key')}
+              className={`inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl text-sm font-bold ${
+                activeSetTab === 'master-key' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4" /> Bảng đáp án tổng hợp
+            </button>
+            {isTeacher && (
+              <button
+                type="button"
+                onClick={() => setActiveSetTab('add-codes')}
+                className={`inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl text-sm font-bold ${
+                  activeSetTab === 'add-codes' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                <Plus className="w-4 h-4" /> Tạo bổ sung mã đề mới
+              </button>
+            )}
+          </div>
+        </div>
+
+        {inlineNotice && (
+          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-sm font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{inlineNotice.text}</span>
+          </div>
+        )}
+
+        {activeSet.specialShuffleNotes && activeSet.specialShuffleNotes.length > 0 && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
+            <div className="font-bold">Ghi chú bảo toàn logic khi trộn câu hỏi đặc biệt:</div>
+            <ul className="list-disc pl-5">
+              {activeSet.specialShuffleNotes.map((note, ni) => (
+                <li key={ni}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {activeSetTab === 'codes' && (
+          <div className="space-y-4">
+            {/* Batch Selection & Export Toolbar */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedVariantIds(
+                        selectedVariantIds.length === activeSetVariants.length
+                          ? []
+                          : activeSetVariants.map((v) => v.id)
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                  >
+                    {selectedVariantIds.length === activeSetVariants.length
+                      ? 'Bỏ chọn tất cả'
+                      : `Chọn tất cả (${activeSetVariants.length} mã)`}
+                  </button>
+                  <span className="text-xs font-semibold text-slate-600">
+                    Đang thao tác trên:{' '}
+                    <strong className="text-sky-800">
+                      {selectedVariantIds.length > 0
+                        ? `${selectedVariantIds.length} mã đề đã chọn`
+                        : `Toàn bộ ${activeSetVariants.length} mã đề`}
+                    </strong>
+                  </span>
+                </div>
+
+                {isTeacher && selectedVariantIds.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!confirmDeleteSelectedInSet ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSelectedInSet(true)}
+                        className="px-3 py-1.5 rounded-lg border border-rose-300 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100"
+                      >
+                        Xóa {selectedVariantIds.length} mã đã chọn
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onDeleteExamsBatch) {
+                              onDeleteExamsBatch(selectedVariantIds);
+                            } else {
+                              selectedVariantIds.forEach((id) => onDeleteExam(id));
+                            }
+                            setSelectedVariantIds([]);
+                            setConfirmDeleteSelectedInSet(false);
+                            notify(`Đã xóa ${selectedVariantIds.length} mã đề khỏi bộ đề.`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700"
+                        >
+                          Xác nhận xóa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSelectedInSet(false)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold"
+                        >
+                          Hủy
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={targetVariants.length === 0}
+                  onClick={() => void exportMergedExamSetToDocx(targetVariants, bankQuestions, 'exam-only')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 text-white text-xs font-bold hover:bg-sky-700"
+                >
+                  <Download className="w-3.5 h-3.5" /> Xuất gộp Word ({targetVariants.length} mã)
+                </button>
+                <button
+                  type="button"
+                  disabled={targetVariants.length === 0}
+                  onClick={() =>
+                    void exportMergedExamSetToDocx(targetVariants, bankQuestions, 'exam-with-solutions')
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-sky-300 bg-sky-50 text-sky-900 text-xs font-bold hover:bg-sky-100"
+                >
+                  <Download className="w-3.5 h-3.5" /> Xuất Hướng dẫn chấm Word
+                </button>
+                <button
+                  type="button"
+                  disabled={targetVariants.length === 0}
+                  onClick={() => void exportMergedExamSetToPdfFile(targetVariants, bankQuestions, false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700"
+                >
+                  <Download className="w-3.5 h-3.5" /> Xuất gộp PDF ({targetVariants.length} mã)
+                </button>
+                <button
+                  type="button"
+                  disabled={targetVariants.length === 0}
+                  onClick={() => printExamSetA4(targetVariants, bankQuestions, false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50"
+                >
+                  <Printer className="w-3.5 h-3.5" /> In hàng loạt (A4)
+                </button>
+                <button
+                  type="button"
+                  disabled={targetVariants.length === 0}
+                  onClick={() => void exportExamSetDocxZip(targetVariants, bankQuestions, 'exam-only')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-400 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100"
+                >
+                  <FileArchive className="w-3.5 h-3.5" /> Xuất ZIP (Word từng mã + Excel)
+                </button>
+                <button
+                  type="button"
+                  disabled={targetVariants.length === 0}
+                  onClick={() => void exportExamSetPackageZip(targetVariants, bankQuestions)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-400 bg-indigo-50 text-indigo-900 text-xs font-bold hover:bg-indigo-100"
+                >
+                  <FileArchive className="w-3.5 h-3.5" /> Tải ZIP trọn bộ (Word + PDF + Excel)
+                </button>
+              </div>
+            </div>
+
+            {/* Individual Variant Cards inside Set */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {activeSetVariants.map((variant) => {
+                const vQs = resolveExamQuestions(variant, bankQuestions);
+                const checked = selectedVariantIds.includes(variant.id);
+                const isDeleting = confirmDeleteId === variant.id;
+                return (
+                  <div
+                    key={variant.id}
+                    className={`bg-white border rounded-xl p-4 space-y-3 ${
+                      checked ? 'border-sky-500 ring-1 ring-sky-300' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <label className="flex items-center gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedVariantIds((prev) =>
+                              prev.includes(variant.id)
+                                ? prev.filter((id) => id !== variant.id)
+                                : [...prev, variant.id]
+                            )
+                          }
+                          className="w-4 h-4 accent-sky-600"
+                        />
+                        <div>
+                          <div className="text-base font-extrabold text-indigo-800 font-mono">
+                            Mã đề {variant.examCode || '—'}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {vQs.length} câu · {computeExamTotalScore(vQs, variant.questionScores)} điểm ·{' '}
+                            {variant.locked ? 'Đã khóa' : 'Đang mở sửa'}
+                          </div>
+                        </div>
+                      </label>
+                    </div>
+
+                    {isDeleting && (
+                      <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-300 flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-rose-900">Xóa Mã đề {variant.examCode}?</span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteExam(variant.id);
+                              setConfirmDeleteId(null);
+                              notify(`Đã xóa Mã đề ${variant.examCode}.`);
+                            }}
+                            className="px-2.5 py-1 rounded bg-rose-600 text-white font-bold"
+                          >
+                            Xác nhận
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 font-semibold"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => openViewExam(variant, 'paper')}
+                        className="px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold hover:bg-sky-700"
+                      >
+                        Xem đề
+                      </button>
+                      {isTeacher && (
+                        <button
+                          type="button"
+                          onClick={() => openEditExam(variant)}
+                          className="px-2.5 py-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sky-900 text-xs font-bold hover:bg-sky-100"
+                        >
+                          Chỉnh sửa
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openViewExam(variant, 'answers')}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                      >
+                        Đáp án
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openViewExam(variant, 'solutions')}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                      >
+                        Lời giải
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openViewExam(variant, 'matrix')}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                      >
+                        Ma trận
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDocxExport(variant, 'exam-only')}
+                        className="px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100"
+                      >
+                        Word
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void exportExamToPdfFile(variant, vQs, false)}
+                        className="px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-900 text-xs font-bold hover:bg-indigo-100"
+                      >
+                        PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => printExamA4(variant, vQs, false)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                      >
+                        In đề
+                      </button>
+                      {isTeacher && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateExam(variant)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                          >
+                            Nhân bản
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(isDeleting ? null : variant.id)}
+                            className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100"
+                          >
+                            Xóa
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeSetTab === 'master-key' && (
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="pls-exam-title text-slate-900">
+                  Bảng Đáp Án Tổng Hợp ({masterMatrix.codes.length} mã đề)
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Hiển thị đồng bộ đáp án Phần I (A/B/C/D), Phần II (Đúng/Sai 4 ý), Phần III (Trả lời ngắn).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={masterKeyCodeFilter}
+                  onChange={(e) => setMasterKeyCodeFilter(e.target.value)}
+                  placeholder="Lọc mã đề..."
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-mono w-32"
+                />
+                <button
+                  type="button"
+                  onClick={copyMasterKeyTable}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50"
+                >
+                  Sao chép bảng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printMasterAnswerKeyA4(masterMatrix)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50"
+                >
+                  In bảng đáp án
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void exportMasterAnswerKeyToXlsx(masterMatrix, activeSet)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+                >
+                  Xuất Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void exportMasterAnswerKeyToDocx(masterMatrix, activeSet)}
+                  className="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold hover:bg-sky-700"
+                >
+                  Xuất Word (.docx)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void exportMasterAnswerKeyToPdfFile(masterMatrix, activeSet)}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700"
+                >
+                  Xuất PDF
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse border border-slate-300 text-xs">
+                <thead className="bg-slate-100">
+                  <tr>
+                    <th className="border border-slate-300 p-2 text-center">Phần</th>
+                    <th className="border border-slate-300 p-2 text-center">Câu</th>
+                    {filteredKeyCodes.map((c) => (
+                      <th key={c} className="border border-slate-300 p-2 text-center font-mono">
+                        Mã {c}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {masterMatrix.rows.map((r) => (
+                    <tr key={`${r.part}-${r.globalQuestionNum}`}>
+                      <td className="border border-slate-300 p-2 text-center font-semibold">
+                        Phần {r.part}
+                      </td>
+                      <td className="border border-slate-300 p-2 text-center font-bold">
+                        Câu {r.partQuestionNum}
+                      </td>
+                      {filteredKeyCodes.map((c) => (
+                        <td
+                          key={c}
+                          className="border border-slate-300 p-2 text-center font-mono font-bold text-emerald-800"
+                        >
+                          {r.answersByCode[c]}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeSetTab === 'add-codes' && (
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <h2 className="pls-exam-title text-slate-900">Tạo bổ sung mã đề mới cho Bộ đề</h2>
+            <p className="text-sm text-slate-600">
+              Hệ thống kiểm tra trùng mã đề và kiểm tra dấu vân tay tổ hợp trộn để đảm bảo các mã đề bổ sung không trùng lặp với {activeSetVariants.length} mã đề đã có.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Số mã đề tạo thêm (1–50)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={addCodeCountInput}
+                  onChange={(e) => setAddCodeCountInput(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-xl border border-slate-300 font-mono font-bold text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Mã đề bắt đầu</label>
+                <input
+                  value={addCodeStartInput}
+                  onChange={(e) => setAddCodeStartInput(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-xl border border-slate-300 font-mono font-bold text-sm"
+                />
+              </div>
+            </div>
+
+            {addCodeValidation.codes.length > 0 && (
+              <div className="p-3 rounded-lg bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-900">
+                Mã mới sẽ tạo: <span className="font-mono">{formatCodePreviewList(addCodeValidation.codes)}</span>
+              </div>
+            )}
+
+            {!addCodeValidation.valid && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-900 text-xs space-y-1.5">
+                {addCodeValidation.errors.map((err, i) => (
+                  <div key={i} className="font-semibold">{err}</div>
+                ))}
+                {addCodeValidation.suggestedStartCode && (
+                  <button
+                    type="button"
+                    onClick={() => setAddCodeStartInput(addCodeValidation.suggestedStartCode!)}
+                    className="px-3 py-1 rounded bg-white border border-rose-400 text-rose-900 font-bold"
+                  >
+                    Dùng mã gợi ý: {addCodeValidation.suggestedStartCode}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={!addCodeValidation.valid || isAddingCodes || activeSetVariants.length === 0}
+              onClick={() => void handleAddSupplementalCodes()}
+              className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2 rounded-xl bg-sky-600 text-white text-sm font-bold hover:bg-sky-700 disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" />
+              {isAddingCodes
+                ? 'Đang tạo bổ sung...'
+                : `Tạo bổ sung ${addCodeValidation.quantity} mã đề mới`}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // ==================== MODE 2: VIEW EXAM PAGE (6 TABS, ZERO POPUPS) ====================
   if (mode === 'view' && activeExam) {
     const qs = resolveExamQuestions(activeExam, bankQuestions);
     const totalScore = computeExamTotalScore(qs, activeExam.questionScores);
     const { byLevel, byFormat } = computeCognitiveAndFormatStats(qs);
     const revealAnswers = isTeacher && showAnswersInPaper;
+    const siblingVariants = activeExam.examSetId
+      ? sortExamsByCode(exams.filter((e) => e.examSetId === activeExam.examSetId))
+      : [];
 
     return (
       <div className="space-y-4">
@@ -426,6 +1196,11 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
           <div className="flex flex-col gap-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-sky-700">
+                {activeExam.examCode && (
+                  <span className="px-2.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-xs font-bold font-mono">
+                    Mã đề {activeExam.examCode}
+                  </span>
+                )}
                 <span>Môn {activeExam.subject || 'Vật lý'} {activeExam.grade}</span>
                 <span>·</span>
                 <span>{activeExam.durationMinutes} phút</span>
@@ -440,6 +1215,26 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
               <h1 className="pls-page-title mt-1">{activeExam.title}</h1>
             </div>
 
+            {siblingVariants.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                <span className="text-xs font-bold text-slate-600 mr-1">Chuyển nhanh mã đề:</span>
+                {siblingVariants.map((sib) => (
+                  <button
+                    key={sib.id}
+                    type="button"
+                    onClick={() => openViewExam(sib, viewTab)}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-bold ${
+                      sib.id === activeExam.id
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {sib.examCode || 'Đề'}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-slate-100">
               <button
                 type="button"
@@ -448,6 +1243,19 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
               >
                 <ArrowLeft className="w-4 h-4" /> Quay lại Kho đề
               </button>
+
+              {activeExam.examSetId && examSets.some((s) => s.id === activeExam.examSetId) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetSet = examSets.find((s) => s.id === activeExam.examSetId);
+                    if (targetSet) openSetView(targetSet, 'codes');
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-800 pls-btn font-semibold hover:bg-indigo-100 whitespace-nowrap shrink-0"
+                >
+                  <Layers className="w-4 h-4" /> Quản lý bộ đề
+                </button>
+              )}
 
               {isTeacher && (
                 <>
@@ -474,6 +1282,14 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
                 className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 pls-btn font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" /> Xuất Word (.docx)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void exportExamToPdfFile(activeExam, qs, revealAnswers)}
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-900 pls-btn font-semibold hover:bg-indigo-100 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" /> Xuất PDF
               </button>
 
               <button
@@ -1042,10 +1858,29 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
           <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm font-semibold flex items-start gap-2.5">
             <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
             <div>
-              Đề gốc đang ở trạng thái <strong>Đã khóa phiên bản phát hành</strong> để bảo toàn lịch sử bài làm của học sinh. Mọi chỉnh sửa tại đây sẽ được lưu thành một <strong>phiên bản mới độc lập</strong>, không làm thay đổi đề gốc.
+              Đề gốc đang ở trạng thái <strong>Đã khóa phiên bản phát hành</strong> để bảo toàn lịch sử bài làm của học sinh. Mọi chỉnh sửa tại đây sẽ được lưu thành một <strong>phiên bản mới độc lập</strong>, không làm thay đổi đề gốc hay các mã đề khác.
             </div>
           </div>
         )}
+
+        {draftExam.examSetId && (() => {
+          const siblings = exams.filter((e) => e.examSetId === draftExam.examSetId);
+          const eqCheck = checkVariantEquivalency(draftExam, draftQuestions, siblings, bankQuestions);
+          if (eqCheck.equivalent) return null;
+          return (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm space-y-1">
+              <div className="font-bold flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0" />
+                Cảnh báo độ tương đương với các mã đề khác trong bộ đề (Hệ thống giữ nguyên các mã còn lại, không tự ghi đè):
+              </div>
+              <ul className="list-disc pl-6 text-xs space-y-0.5">
+                {eqCheck.reasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()}
 
         {editorError && (
           <div className="p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-sm font-semibold">
@@ -1896,14 +2731,143 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
         </div>
       </div>
 
-      {/* Exam Cards */}
-      {filteredExams.length === 0 ? (
+      {/* Exam Sets (Multi-Code Batches) Section */}
+      {filteredExamSets.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="pls-exam-title text-slate-900 flex items-center gap-2">
+              <Layers className="w-5 h-5 text-indigo-600" />
+              Bộ Đề Nhiều Mã Đề ({filteredExamSets.length} bộ ·{' '}
+              {filteredExamSets.reduce((acc, s) => acc + s.examIds.length, 0)} mã đề)
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {filteredExamSets.map((setItem) => {
+              const idSet = new Set(setItem.examIds);
+              const setVariants = sortExamsByCode(
+                exams.filter((e) => idSet.has(e.id) || e.examSetId === setItem.id)
+              );
+              const isDeletingSet = confirmDeleteSetId === setItem.id;
+              return (
+                <article
+                  key={setItem.id}
+                  className="bg-white border-2 border-indigo-200 rounded-xl p-5 space-y-3.5"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-indigo-700">
+                      <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 text-xs font-extrabold">
+                        {setVariants.length} mã đề
+                      </span>
+                      <span>Vật lý {setItem.grade}</span>
+                      <span>·</span>
+                      <span>{setItem.examType ? EXAM_TYPE_LABELS[setItem.examType] : 'Kiểm tra'}</span>
+                      <span>·</span>
+                      <span>{setItem.durationMinutes} phút</span>
+                      <span>·</span>
+                      <span>{setItem.totalScore} điểm</span>
+                    </div>
+
+                    <h3 className="pls-exam-title text-slate-900">{setItem.title}</h3>
+
+                    <div className="text-xs text-slate-600">
+                      Mã đề:{' '}
+                      <strong className="font-mono text-indigo-800">
+                        {formatCodePreviewList(setVariants.map((v) => v.examCode || ''))}
+                      </strong>{' '}
+                      · Ngày tạo: {setItem.createdAt}
+                    </div>
+                  </div>
+
+                  {isDeletingSet && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-rose-900">
+                        Xóa toàn bộ bộ đề ({setVariants.length} mã đề)?
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idsToRemove = setVariants.map((v) => v.id);
+                            if (onDeleteExamsBatch) {
+                              onDeleteExamsBatch(idsToRemove, setItem.id);
+                            } else {
+                              idsToRemove.forEach((id) => onDeleteExam(id));
+                            }
+                            setConfirmDeleteSetId(null);
+                            notify(`Đã xóa bộ đề "${setItem.title}".`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold"
+                        >
+                          Xác nhận xóa bộ đề
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSetId(null)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => openSetView(setItem, 'codes')}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700"
+                    >
+                      <Layers className="w-4 h-4" /> Mở bộ đề ({setVariants.length} mã)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSetView(setItem, 'master-key')}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-emerald-400 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" /> Bảng đáp án tổng hợp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void exportExamSetPackageZip(setVariants, bankQuestions)}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-sky-300 bg-sky-50 text-sky-900 text-xs font-bold hover:bg-sky-100"
+                    >
+                      <FileArchive className="w-4 h-4" /> Tải ZIP trọn bộ
+                    </button>
+                    {isTeacher && (
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateExamSet(setItem)}
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-bold hover:bg-indigo-100"
+                      >
+                        <Copy className="w-4 h-4" /> Nhân bản bộ đề
+                      </button>
+                    )}
+                    {isTeacher && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSetId(isDeletingSet ? null : setItem.id)}
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100"
+                      >
+                        <Trash2 className="w-4 h-4" /> Xóa bộ đề
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Standalone Exam Cards */}
+      {filteredStandaloneExams.length === 0 && filteredExamSets.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-600 pls-body">
           Không tìm thấy đề kiểm tra nào phù hợp với điều kiện tìm kiếm và bộ lọc.
         </div>
-      ) : (
+      ) : filteredStandaloneExams.length > 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {filteredExams.map((ex) => {
+          {filteredStandaloneExams.map((ex) => {
             const examQs = resolveExamQuestions(ex, bankQuestions);
             const totalScore = computeExamTotalScore(examQs, ex.questionScores);
             const completeness = validateExamCompleteness(ex, bankQuestions, examQs);
@@ -2083,6 +3047,14 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
 
                   <button
                     type="button"
+                    onClick={() => void exportExamToPdfFile(ex, examQs, false)}
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-900 pls-btn font-semibold hover:bg-indigo-100"
+                  >
+                    <Download className="w-4 h-4" /> Xuất PDF
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => printExamA4(ex, examQs, false)}
                     className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 pls-btn font-semibold hover:bg-slate-50"
                   >
@@ -2103,7 +3075,7 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
             );
           })}
         </div>
-      )}
+      ) : null}
     </div>
   );
 };

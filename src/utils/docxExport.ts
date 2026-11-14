@@ -2,16 +2,28 @@ import JSZip from 'jszip';
 import {
   CognitiveLevel,
   ExamPaper,
+  ExamSet,
   QuestionItem,
 } from '../types/physics';
 import { graphDataToSvgString } from '../components/common/PhysicsVisuals';
-import { EXAM_TYPE_LABELS } from './examSync';
+import {
+  MasterAnswerKeyMatrix,
+  buildMasterAnswerKeyMatrix,
+  sortExamsByCode,
+  stripOptionPrefix,
+} from './examShuffleEngine';
+import { EXAM_TYPE_LABELS, resolveExamQuestions } from './examSync';
 import {
   decodeAttr,
   escapeHtml,
   latexToWordOmml,
   unescapeBasicHtml,
 } from './mathUtils';
+import {
+  buildMasterAnswerKeyXlsxBlob,
+  buildOfficialExamFilename,
+  triggerBinaryDownload,
+} from './xlsxExport';
 
 export type DocxExportMode =
   | 'exam-only'
@@ -131,7 +143,6 @@ async function resolveImageData(
     };
   }
 
-  // Fallback for remote image URLs inside browser
   if (typeof fetch !== 'undefined' && /^https?:\/\//i.test(trimmed)) {
     try {
       const resp = await fetch(trimmed);
@@ -152,7 +163,7 @@ async function resolveImageData(
   return null;
 }
 
-// ==================== WORDPROCESSINGML HELPERS ====================
+// ==================== WORDPROCESSINGML HELPERS (STRICT OFFICIAL A4: 13pt/14pt, 1.15 spacing, Times New Roman) ====================
 
 function decodeBasicEntities(s: string): string {
   return s
@@ -164,35 +175,34 @@ function decodeBasicEntities(s: string): string {
     .replace(/&#39;/gi, "'");
 }
 
-function wRun(text: string, opts?: { bold?: boolean; italic?: boolean; sizeHalfPt?: number; color?: string }): string {
+function wRun(
+  text: string,
+  opts?: { bold?: boolean; italic?: boolean; sizeHalfPt?: number; color?: string }
+): string {
   if (!text) return '';
+  const size = opts?.sizeHalfPt ?? 26; // Default strictly 13pt (26 half-pt)
   const rPrParts: string[] = [
     '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>',
+    `<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>`,
   ];
   if (opts?.bold) rPrParts.push('<w:b/>');
   if (opts?.italic) rPrParts.push('<w:i/>');
-  if (opts?.sizeHalfPt) rPrParts.push(`<w:sz w:val="${opts.sizeHalfPt}"/><w:szCs w:val="${opts.sizeHalfPt}"/>`);
   if (opts?.color) rPrParts.push(`<w:color w:val="${opts.color}"/>`);
   return `<w:r><w:rPr>${rPrParts.join('')}</w:rPr><w:t xml:space="preserve">${escapeHtml(text)}</w:t></w:r>`;
 }
 
-/**
- * Converts a line/snippet containing HTML tags (<span data-latex="...">, <strong>, <em>, <br>, etc.)
- * and $...$ / $$...$$ LaTeX markers into valid WordprocessingML runs + native OMML <m:oMath>.
- */
 export function richSnippetToWordXmlRuns(
   rawInput: string,
   opts?: { bold?: boolean; italic?: boolean; sizeHalfPt?: number; color?: string }
 ): string {
   if (!rawInput) return '';
+  const resolvedOpts = { sizeHalfPt: 26, ...opts };
 
-  // Normalize interactive math chips <span ... data-latex="...">...</span> into $...$ tokens first
   let text = rawInput.replace(
     /<span[^>]*data-latex="([^"]*)"[^>]*>[\s\S]*?<\/span>/gi,
     (_m, encodedTex) => `$${decodeAttr(encodedTex)}$`
   );
 
-  // Remove embedded base64/svg tags from text runs (images are attached separately)
   text = text.replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
   text = text.replace(/<img[^>]*>/gi, ' ');
   text = text.replace(/<br\s*\/?>/gi, '\n');
@@ -200,7 +210,6 @@ export function richSnippetToWordXmlRuns(
   text = text.replace(/<[^>]+>/g, '');
   text = decodeBasicEntities(text).replace(/[ \t]+\n/g, '\n').trim();
 
-  // Tokenize $$...$$ and $...$
   const regex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
   let lastIndex = 0;
   let xml = '';
@@ -209,7 +218,7 @@ export function richSnippetToWordXmlRuns(
   while ((match = regex.exec(text)) !== null) {
     if (match.index > lastIndex) {
       const plain = text.slice(lastIndex, match.index);
-      xml += plainToRunsWithLineBreaks(plain, opts);
+      xml += plainToRunsWithLineBreaks(plain, resolvedOpts);
     }
     const isDisplay = match[1] !== undefined;
     const rawTex = unescapeBasicHtml((match[1] ?? match[2] ?? '').trim());
@@ -220,7 +229,7 @@ export function richSnippetToWordXmlRuns(
   }
 
   if (lastIndex < text.length) {
-    xml += plainToRunsWithLineBreaks(text.slice(lastIndex), opts);
+    xml += plainToRunsWithLineBreaks(text.slice(lastIndex), resolvedOpts);
   }
 
   return xml;
@@ -238,21 +247,61 @@ function plainToRunsWithLineBreaks(
 
 function wParagraph(
   innerXml: string,
-  opts?: { align?: 'left' | 'center' | 'right' | 'both'; spaceBefore?: number; spaceAfter?: number; keepNext?: boolean }
+  opts?: {
+    align?: 'left' | 'center' | 'right' | 'both';
+    spaceBefore?: number;
+    spaceAfter?: number;
+    keepNext?: boolean;
+    keepLines?: boolean;
+    pageBreakBefore?: boolean;
+  }
 ): string {
   const pPr: string[] = [];
+  if (opts?.pageBreakBefore) pPr.push('<w:pageBreakBefore/>');
   if (opts?.align) pPr.push(`<w:jc w:val="${opts.align}"/>`);
-  if (opts?.spaceBefore !== undefined || opts?.spaceAfter !== undefined) {
-    pPr.push(`<w:spacing w:before="${opts.spaceBefore ?? 60}" w:after="${opts.spaceAfter ?? 80}" w:line="276" w:lineRule="auto"/>`);
-  } else {
-    pPr.push('<w:spacing w:before="40" w:after="80" w:line="276" w:lineRule="auto"/>');
-  }
+  pPr.push(
+    `<w:spacing w:before="${opts?.spaceBefore ?? 40}" w:after="${opts?.spaceAfter ?? 60}" w:line="276" w:lineRule="auto"/>`
+  );
   if (opts?.keepNext) pPr.push('<w:keepNext/>');
+  if (opts?.keepLines) pPr.push('<w:keepLines/>');
   return `<w:p><w:pPr>${pPr.join('')}</w:pPr>${innerXml}</w:p>`;
 }
 
+function wBorderlessHeaderTable(
+  leftLines: { text: string; bold?: boolean; italic?: boolean; sizeHalfPt?: number }[],
+  rightLines: { text: string; bold?: boolean; italic?: boolean; sizeHalfPt?: number }[]
+): string {
+  const buildCell = (lines: typeof leftLines, widthDxa: number) => {
+    const ps = lines
+      .map((l) =>
+        wParagraph(
+          wRun(l.text, {
+            bold: l.bold,
+            italic: l.italic,
+            sizeHalfPt: l.sizeHalfPt ?? 26,
+            color: '000000',
+          }),
+          { align: 'center', spaceBefore: 10, spaceAfter: 20 }
+        )
+      )
+      .join('');
+    return `<w:tc><w:tcPr><w:tcW w:w="${widthDxa}" w:type="dxa"/></w:tcPr>${ps}</w:tc>`;
+  };
+  return `<w:tbl>
+    <w:tblPr>
+      <w:tblW w:w="9355" w:type="dxa"/>
+      <w:tblBorders>
+        <w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="single" w:sz="8" w:space="0" w:color="000000"/>
+        <w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>
+      </w:tblBorders>
+    </w:tblPr>
+    <w:tblGrid><w:gridCol w:w="3800"/><w:gridCol w:w="5555"/></w:tblGrid>
+    <w:tr>${buildCell(leftLines, 3800)}${buildCell(rightLines, 5555)}</w:tr>
+  </w:tbl>`;
+}
+
 function wTable(headers: string[], rows: string[][], colWidthsTwips?: number[]): string {
-  const totalWidth = 9600;
+  const totalWidth = 9355;
   const cols = Math.max(1, headers.length);
   const widths =
     colWidthsTwips && colWidthsTwips.length === cols
@@ -268,13 +317,17 @@ function wTable(headers: string[], rows: string[][], colWidthsTwips?: number[]):
         const shading = isHeader ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>' : '';
         const runs = richSnippetToWordXmlRuns(cell, {
           bold: isHeader,
-          sizeHalfPt: 22,
-          color: '0F172A',
+          sizeHalfPt: 24,
+          color: '000000',
         });
-        return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${shading}</w:tcPr>${wParagraph(runs || wRun(' '), {
-          spaceBefore: 20,
-          spaceAfter: 20,
-        })}</w:tc>`;
+        return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${shading}</w:tcPr>${wParagraph(
+          runs || wRun(' ', { sizeHalfPt: 24 }),
+          {
+            align: isHeader || ci === 0 ? 'center' : 'left',
+            spaceBefore: 20,
+            spaceAfter: 20,
+          }
+        )}</w:tc>`;
       })
       .join('');
     return `<w:tr>${tcs}</w:tr>`;
@@ -284,12 +337,12 @@ function wTable(headers: string[], rows: string[][], colWidthsTwips?: number[]):
     <w:tblPr>
       <w:tblW w:w="${totalWidth}" w:type="dxa"/>
       <w:tblBorders>
-        <w:top w:val="single" w:sz="6" w:space="0" w:color="64748B"/>
-        <w:left w:val="single" w:sz="6" w:space="0" w:color="64748B"/>
-        <w:bottom w:val="single" w:sz="6" w:space="0" w:color="64748B"/>
-        <w:right w:val="single" w:sz="6" w:space="0" w:color="64748B"/>
-        <w:insideH w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/>
-        <w:insideV w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/>
+        <w:top w:val="single" w:sz="6" w:space="0" w:color="334155"/>
+        <w:left w:val="single" w:sz="6" w:space="0" w:color="334155"/>
+        <w:bottom w:val="single" w:sz="6" w:space="0" w:color="334155"/>
+        <w:right w:val="single" w:sz="6" w:space="0" w:color="334155"/>
+        <w:insideH w:val="single" w:sz="4" w:space="0" w:color="64748B"/>
+        <w:insideV w:val="single" w:sz="4" w:space="0" w:color="64748B"/>
       </w:tblBorders>
     </w:tblPr>
     <w:tblGrid>${gridCols}</w:tblGrid>
@@ -320,7 +373,7 @@ function wDrawingParagraph(img: EmbeddedImage, docPrId: number, caption?: string
   if (caption) {
     return (
       p +
-      wParagraph(wRun(caption, { italic: true, sizeHalfPt: 20, color: '475569' }), {
+      wParagraph(wRun(caption, { italic: true, sizeHalfPt: 22, color: '334155' }), {
         align: 'center',
         spaceBefore: 0,
         spaceAfter: 80,
@@ -380,16 +433,22 @@ async function packageDocxZip(bodyXml: string, images: EmbeddedImage[]): Promise
   ${docRelsItems}
 </Relationships>`;
 
+  // Default strictly Times New Roman 13pt (sz=26) and line spacing 1.15 (line=276)
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
         <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>
-        <w:sz w:val="24"/>
-        <w:szCs w:val="24"/>
+        <w:sz w:val="26"/>
+        <w:szCs w:val="26"/>
       </w:rPr>
     </w:rPrDefault>
+    <w:pPrDefault>
+      <w:pPr>
+        <w:spacing w:before="40" w:after="60" w:line="276" w:lineRule="auto"/>
+      </w:pPr>
+    </w:pPrDefault>
   </w:docDefaults>
   <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
     <w:name w:val="Normal"/>
@@ -429,18 +488,341 @@ async function packageDocxZip(bodyXml: string, images: EmbeddedImage[]): Promise
   });
 }
 
-function triggerBlobDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename.endsWith('.docx') ? filename : `${filename.replace(/\.doc$/i, '')}.docx`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+// ==================== OFFICIAL SINGLE EXAM BODY BUILDER ====================
+
+async function buildSingleExamBodyParts(
+  exam: ExamPaper,
+  questions: QuestionItem[],
+  mode: DocxExportMode,
+  registerImage: (src: string) => Promise<EmbeddedImage | null>,
+  getImgCounter: () => number,
+  options?: { pageBreakBeforeFirstParagraph?: boolean }
+): Promise<string[]> {
+  const parts: string[] = [];
+  const examTypeText = exam.examType ? EXAM_TYPE_LABELS[exam.examType] : 'ĐỀ KIỂM TRA VẬT LÝ';
+  const semesterText = exam.semester ? ` · Học kỳ: ${exam.semester}` : '';
+  const codeText = exam.examCode?.trim() ? `MÃ ĐỀ: ${exam.examCode.trim()}` : 'ĐỀ CHÍNH THỨC';
+
+  if (options?.pageBreakBeforeFirstParagraph) {
+    parts.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+  }
+
+  // Official Vietnamese school header table (NO app branding)
+  parts.push(
+    wBorderlessHeaderTable(
+      [
+        { text: 'TRƯỜNG THPT', bold: true, sizeHalfPt: 26 },
+        { text: 'TỔ VẬT LÝ', bold: true, sizeHalfPt: 26 },
+        { text: codeText, bold: true, sizeHalfPt: 26 },
+      ],
+      [
+        { text: exam.title.toUpperCase(), bold: true, sizeHalfPt: 28 },
+        {
+          text: `Môn: ${exam.subject || 'Vật lý'} — Khối ${exam.grade}${semesterText}`,
+          bold: true,
+          sizeHalfPt: 26,
+        },
+        {
+          text: `${examTypeText} · Thời gian làm bài: ${exam.durationMinutes} phút`,
+          italic: true,
+          sizeHalfPt: 24,
+        },
+      ]
+    )
+  );
+
+  if (mode !== 'matrix-and-specs') {
+    parts.push(
+      wParagraph(
+        wRun(
+          'Họ và tên học sinh: ........................................................................   Lớp: ..................   SBD: ................',
+          { sizeHalfPt: 26 }
+        ),
+        { align: 'left', spaceBefore: 100, spaceAfter: 120 }
+      )
+    );
+  }
+
+  if (mode === 'matrix-and-specs') {
+    parts.push(
+      wParagraph(wRun('I. MA TRẬN ĐỀ KIỂM TRA', { bold: true, sizeHalfPt: 28 }), {
+        spaceBefore: 120,
+        spaceAfter: 80,
+      })
+    );
+
+    if (exam.matrixData && exam.matrixData.length > 0) {
+      const headers = ['Chủ đề / Chương', 'Nhận biết', 'Thông hiểu', 'Vận dụng', 'Vận dụng cao', 'Tổng câu', 'Điểm'];
+      const rows = exam.matrixData.map((r) => [
+        r.topic,
+        String(r.nb),
+        String(r.th),
+        String(r.vd),
+        String(r.vdc),
+        String(r.nb + r.th + r.vd + r.vdc),
+        r.points !== undefined ? String(r.points) : '—',
+      ]);
+      parts.push(wTable(headers, rows));
+    } else {
+      parts.push(
+        wParagraph(
+          wRun('Đề kiểm tra này chưa có dữ liệu Ma trận đề được lưu.', {
+            italic: true,
+            sizeHalfPt: 26,
+            color: '475569',
+          })
+        )
+      );
+    }
+
+    parts.push(
+      wParagraph(wRun('II. BẢN ĐẶC TẢ ĐỀ KIỂM TRA', { bold: true, sizeHalfPt: 28 }), {
+        spaceBefore: 180,
+        spaceAfter: 80,
+      })
+    );
+
+    if (exam.specsData && exam.specsData.length > 0) {
+      const headers = ['Chủ đề', 'Mức độ', 'Yêu cầu cần đạt (GDPT 2018)', 'Số câu', 'Câu số'];
+      const rows = exam.specsData.map((r) => [
+        r.topic,
+        LEVEL_LABELS[r.level] || r.level,
+        r.requirement,
+        String(r.questionCount),
+        r.questionNumbers || '—',
+      ]);
+      parts.push(wTable(headers, rows));
+    } else {
+      parts.push(
+        wParagraph(
+          wRun('Đề kiểm tra này chưa có dữ liệu Bản đặc tả được lưu.', {
+            italic: true,
+            sizeHalfPt: 26,
+            color: '475569',
+          })
+        )
+      );
+    }
+    return parts;
+  }
+
+  // Group into Part I, Part II, Part III cleanly while keeping sequential numbering
+  const hasMultipleFormats =
+    new Set(questions.map((q) => q.format)).size > 1;
+  let lastFormat = '';
+  let partLocalIdx = 0;
+
+  for (let idx = 0; idx < questions.length; idx++) {
+    const q = questions[idx];
+    if (q.format !== lastFormat) {
+      lastFormat = q.format;
+      partLocalIdx = 0;
+      if (hasMultipleFormats || q.format === 'trac-nghiem' || q.format === 'dung-sai' || q.format === 'tra-loi-ngan') {
+        const sectionHeading =
+          q.format === 'trac-nghiem'
+            ? 'PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn. Thí sinh trả lời từ câu 1. Mỗi câu hỏi thí sinh chỉ chọn một phương án.'
+            : q.format === 'dung-sai'
+            ? 'PHẦN II. Câu trắc nghiệm đúng sai. Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai.'
+            : 'PHẦN III. Câu trắc nghiệm trả lời ngắn.';
+        parts.push(
+          wParagraph(wRun(sectionHeading, { bold: true, sizeHalfPt: 28 }), {
+            spaceBefore: 120,
+            spaceAfter: 60,
+            keepNext: true,
+          })
+        );
+      }
+    }
+    partLocalIdx++;
+    const displayNum = hasMultipleFormats ? partLocalIdx : idx + 1;
+    const qScore = exam.questionScores?.[q.id];
+    const scoreTag = mode !== 'exam-only' && qScore !== undefined ? ` (${qScore} điểm)` : '';
+
+    parts.push(
+      wParagraph(
+        wRun(`Câu ${displayNum}${scoreTag}: `, { bold: true, sizeHalfPt: 26 }) +
+          richSnippetToWordXmlRuns(q.prompt, { sizeHalfPt: 26 }),
+        { spaceBefore: 80, spaceAfter: 40, keepLines: true }
+      )
+    );
+
+    if (q.formulaLatex && q.formulaLatex.trim()) {
+      parts.push(wParagraph(latexToWordOmml(q.formulaLatex, true), { align: 'center', spaceBefore: 30, spaceAfter: 50 }));
+    }
+
+    if (q.imageDataUrl) {
+      const img = await registerImage(q.imageDataUrl);
+      if (img) parts.push(wDrawingParagraph(img, getImgCounter()));
+    }
+
+    if (q.circuitSvg) {
+      const img = await registerImage(q.circuitSvg);
+      if (img) parts.push(wDrawingParagraph(img, getImgCounter(), 'Sơ đồ mạch điện'));
+    }
+
+    if (q.graphData && q.graphData.points.length >= 2) {
+      const svg = graphDataToSvgString(q.graphData);
+      const img = await registerImage(svg);
+      if (img) parts.push(wDrawingParagraph(img, getImgCounter(), q.graphData.title));
+    }
+
+    if (q.tableData && q.tableData.headers.length > 0) {
+      parts.push(wTable(q.tableData.headers, q.tableData.rows));
+    }
+
+    if (q.format === 'trac-nghiem' && q.options) {
+      q.options.forEach((opt, oi) => {
+        const letter = String.fromCharCode(65 + oi);
+        const cleanOpt = stripOptionPrefix(opt, 'trac-nghiem');
+        const isCorrect = mode !== 'exam-only' && q.correctIndex === oi;
+        const prefix = isCorrect ? `[ĐÚNG] ${letter}. ` : `${letter}. `;
+        parts.push(
+          wParagraph(
+            wRun(prefix, {
+              bold: isCorrect || true,
+              sizeHalfPt: 26,
+              color: isCorrect ? '15803D' : '000000',
+            }) +
+              richSnippetToWordXmlRuns(cleanOpt, {
+                bold: isCorrect,
+                sizeHalfPt: 26,
+                color: isCorrect ? '15803D' : '000000',
+              }),
+            { spaceBefore: 15, spaceAfter: 30 }
+          )
+        );
+      });
+    }
+
+    if (q.format === 'dung-sai' && q.options) {
+      q.options.forEach((stmt, si) => {
+        const letter = String.fromCharCode(97 + si);
+        const cleanStmt = stripOptionPrefix(stmt, 'dung-sai');
+        const ansSuffix =
+          mode !== 'exam-only'
+            ? `  [${q.trueFalseAnswers?.[si] ? 'ĐÚNG' : 'SAI'}]`
+            : '';
+        parts.push(
+          wParagraph(
+            wRun(`${letter}) `, { bold: true, sizeHalfPt: 26 }) +
+              richSnippetToWordXmlRuns(cleanStmt, { sizeHalfPt: 26 }) +
+              (ansSuffix
+                ? wRun(ansSuffix, {
+                    bold: true,
+                    sizeHalfPt: 24,
+                    color: q.trueFalseAnswers?.[si] ? '15803D' : 'B91C1C',
+                  })
+                : ''),
+            { spaceBefore: 15, spaceAfter: 30 }
+          )
+        );
+      });
+    }
+
+    if (q.format === 'tra-loi-ngan') {
+      if (mode === 'exam-only') {
+        parts.push(
+          wParagraph(
+            wRun(
+              `Đáp số: .................................${q.shortUnit ? ` (${q.shortUnit})` : ''}`,
+              { italic: true, sizeHalfPt: 26 }
+            )
+          )
+        );
+      } else {
+        parts.push(
+          wParagraph(
+            wRun(`Đáp án chuẩn: ${q.shortAnswer || '—'}${q.shortUnit ? ` ${q.shortUnit}` : ''}`, {
+              bold: true,
+              sizeHalfPt: 26,
+              color: '15803D',
+            })
+          )
+        );
+      }
+    }
+  }
+
+  parts.push(
+    wParagraph(wRun('---------- HẾT ----------', { bold: true, sizeHalfPt: 26 }), {
+      align: 'center',
+      spaceBefore: 140,
+      spaceAfter: 80,
+    })
+  );
+
+  // Answer Key Summary for mode 2 & 3
+  if (mode === 'exam-with-answers' || mode === 'exam-with-solutions') {
+    parts.push(
+      wParagraph(
+        wRun(`BẢNG ĐÁP ÁN — ${exam.examCode ? `MÃ ĐỀ ${exam.examCode}` : exam.title.toUpperCase()}`, {
+          bold: true,
+          sizeHalfPt: 28,
+        }),
+        { align: 'center', spaceBefore: 160, spaceAfter: 80, pageBreakBefore: true }
+      )
+    );
+    const ansHeaders = ['Câu', 'Phần / Dạng câu hỏi', 'Đáp án đúng', 'Điểm'];
+    const ansRows = questions.map((q, idx) => [
+      `Câu ${idx + 1}`,
+      q.format === 'trac-nghiem'
+        ? 'Phần I (Nhiều lựa chọn)'
+        : q.format === 'dung-sai'
+        ? 'Phần II (Đúng / Sai)'
+        : 'Phần III (Trả lời ngắn)',
+      getFormatAnswerSummary(q),
+      exam.questionScores?.[q.id] !== undefined ? String(exam.questionScores[q.id]) : '—',
+    ]);
+    parts.push(wTable(ansHeaders, ansRows));
+  }
+
+  // Detailed Solutions for mode 3
+  if (mode === 'exam-with-solutions') {
+    parts.push(
+      wParagraph(
+        wRun(
+          `HƯỚNG DẪN CHẤM & LỜI GIẢI CHI TIẾT — ${
+            exam.examCode ? `MÃ ĐỀ ${exam.examCode}` : ''
+          }`,
+          { bold: true, sizeHalfPt: 28 }
+        ),
+        { spaceBefore: 180, spaceAfter: 80 }
+      )
+    );
+    questions.forEach((q, idx) => {
+      const hasSolution = !!(q.solution && q.solution.replace(/<[^>]+>/g, '').trim());
+      parts.push(
+        wParagraph(
+          wRun(`Lời giải Câu ${idx + 1}: `, { bold: true, sizeHalfPt: 26 }) +
+            (hasSolution
+              ? richSnippetToWordXmlRuns(q.solution, { sizeHalfPt: 26 })
+              : wRun('Chưa có dữ liệu lời giải chi tiết được lưu.', {
+                  italic: true,
+                  sizeHalfPt: 26,
+                  color: '475569',
+                })),
+          { spaceBefore: 60, spaceAfter: 40 }
+        )
+      );
+      if (q.format === 'dung-sai' && q.trueFalseSolutions?.some((s) => s.trim())) {
+        q.trueFalseSolutions.forEach((sol, si) => {
+          if (!sol.trim()) return;
+          parts.push(
+            wParagraph(
+              wRun(`  - Ý ${String.fromCharCode(97 + si)}): `, { bold: true, sizeHalfPt: 24 }) +
+                richSnippetToWordXmlRuns(sol, { sizeHalfPt: 24 }),
+              { spaceBefore: 10, spaceAfter: 25 }
+            )
+          );
+        });
+      }
+    });
+  }
+
+  return parts;
 }
 
-// ==================== EXAM .DOCX BUILDER (4 MODES) ====================
+// ==================== PUBLIC EXAM .DOCX BUILDERS ====================
 
 export async function buildExamDocxBlob(
   exam: ExamPaper,
@@ -470,294 +852,112 @@ export async function buildExamDocxBlob(
     return img;
   };
 
-  const parts: string[] = [];
+  const parts = await buildSingleExamBodyParts(
+    exam,
+    questions,
+    mode,
+    registerImage,
+    () => imgCounter
+  );
+  return packageDocxZip(parts.join('\n'), images);
+}
 
-  // Exam Header Table
-  const examTypeText = exam.examType ? EXAM_TYPE_LABELS[exam.examType] : 'Đề kiểm tra Vật lý';
-  const semesterText = exam.semester ? `Học kỳ: ${exam.semester}` : '';
-  const codeText = exam.examCode ? `Mã đề: ${exam.examCode}` : '';
+export async function buildMergedExamSetDocxBlob(
+  variants: ExamPaper[],
+  bank: QuestionItem[],
+  mode: DocxExportMode
+): Promise<Blob> {
+  const sorted = sortExamsByCode(variants);
+  const images: EmbeddedImage[] = [];
+  let imgCounter = 0;
 
-  parts.push(
-    wParagraph(wRun(exam.title.toUpperCase(), { bold: true, sizeHalfPt: 30, color: '0F172A' }), {
+  const registerImage = async (src: string): Promise<EmbeddedImage | null> => {
+    const resolved = await resolveImageData(src);
+    if (!resolved) return null;
+    imgCounter++;
+    const maxPx = 440;
+    const scale = resolved.widthPx > maxPx ? maxPx / resolved.widthPx : 1;
+    const wPx = Math.round(resolved.widthPx * scale);
+    const hPx = Math.round(resolved.heightPx * scale);
+    const img: EmbeddedImage = {
+      rId: `rIdImg${imgCounter}`,
+      filename: `image${imgCounter}.${resolved.ext}`,
+      ext: resolved.ext,
+      bytes: resolved.bytes,
+      emuWidth: wPx * 9525,
+      emuHeight: hPx * 9525,
+    };
+    images.push(img);
+    return img;
+  };
+
+  const allParts: string[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const ex = sorted[i];
+    const qs = resolveExamQuestions(ex, bank);
+    const parts = await buildSingleExamBodyParts(
+      ex,
+      qs,
+      mode,
+      registerImage,
+      () => imgCounter,
+      { pageBreakBeforeFirstParagraph: i > 0 }
+    );
+    allParts.push(...parts);
+  }
+
+  return packageDocxZip(allParts.join('\n'), images);
+}
+
+export async function buildMasterAnswerKeyDocxBlob(
+  matrix: MasterAnswerKeyMatrix,
+  meta?: { grade?: number; durationMinutes?: number; examType?: ExamPaper['examType'] }
+): Promise<Blob> {
+  const parts: string[] = [
+    wParagraph(wRun('BẢNG ĐÁP ÁN TỔNG HỢP NHIỀU MÃ ĐỀ', { bold: true, sizeHalfPt: 28 }), {
       align: 'center',
       spaceBefore: 40,
-      spaceAfter: 60,
-    })
-  );
-  parts.push(
+      spaceAfter: 40,
+    }),
+    wParagraph(wRun(matrix.title.toUpperCase(), { bold: true, sizeHalfPt: 26 }), {
+      align: 'center',
+      spaceBefore: 0,
+      spaceAfter: 40,
+    }),
     wParagraph(
       wRun(
-        `${exam.subject || 'Môn Vật lý'} — Khối ${exam.grade} · ${examTypeText}${
-          semesterText ? ` · ${semesterText}` : ''
-        } · Thời gian: ${exam.durationMinutes} phút${codeText ? ` · ${codeText}` : ''}`,
-        { italic: true, sizeHalfPt: 22, color: '334155' }
+        `Môn: Vật lý${meta?.grade ? ` · Khối ${meta.grade}` : ''}${
+          meta?.durationMinutes ? ` · Thời gian: ${meta.durationMinutes} phút` : ''
+        } · Tổng cộng: ${matrix.codes.length} mã đề`,
+        { italic: true, sizeHalfPt: 24 }
       ),
-      { align: 'center', spaceBefore: 0, spaceAfter: 80 }
-    )
-  );
+      { align: 'center', spaceBefore: 0, spaceAfter: 120 }
+    ),
+  ];
 
-  if (mode !== 'matrix-and-specs') {
+  const renderSection = (partKey: 'I' | 'II' | 'III', title: string) => {
+    const subRows = matrix.rows.filter((r) => r.part === partKey);
+    if (subRows.length === 0) return;
     parts.push(
-      wParagraph(
-        wRun('Họ và tên học sinh: ....................................................   Lớp: ................   Điểm: ............', {
-          sizeHalfPt: 23,
-        }),
-        { align: 'left', spaceBefore: 40, spaceAfter: 120 }
-      )
-    );
-  }
-
-  // Mode 4: Matrix and Specs
-  if (mode === 'matrix-and-specs') {
-    parts.push(
-      wParagraph(wRun('I. MA TRẬN ĐỀ KIỂM TRA ĐÃ LƯU', { bold: true, sizeHalfPt: 26, color: '0369A1' }), {
+      wParagraph(wRun(title, { bold: true, sizeHalfPt: 28 }), {
         spaceBefore: 120,
-        spaceAfter: 80,
+        spaceAfter: 60,
+        keepNext: true,
       })
     );
+    const headers = ['Câu', ...matrix.codes.map((c) => `Mã ${c}`)];
+    const rows = subRows.map((r) => [
+      `Câu ${r.partQuestionNum}`,
+      ...matrix.codes.map((c) => r.answersByCode[c] || '—'),
+    ]);
+    parts.push(wTable(headers, rows));
+  };
 
-    if (exam.matrixData && exam.matrixData.length > 0) {
-      const headers = ['Chủ đề / Chương', 'Nhận biết', 'Thông hiểu', 'Vận dụng', 'Vận dụng cao', 'Tổng câu', 'Điểm'];
-      const rows = exam.matrixData.map((r) => [
-        r.topic,
-        String(r.nb),
-        String(r.th),
-        String(r.vd),
-        String(r.vdc),
-        String(r.nb + r.th + r.vd + r.vdc),
-        r.points !== undefined ? String(r.points) : '—',
-      ]);
-      parts.push(wTable(headers, rows));
-    } else {
-      parts.push(
-        wParagraph(
-          wRun('Đề kiểm tra này chưa có dữ liệu Ma trận đề được lưu.', {
-            italic: true,
-            sizeHalfPt: 24,
-            color: '64748B',
-          })
-        )
-      );
-    }
+  renderSection('I', 'PHẦN I. ĐÁP ÁN CÂU HỎI NHIỀU LỰA CHỌN');
+  renderSection('II', 'PHẦN II. ĐÁP ÁN CÂU HỎI ĐÚNG / SAI');
+  renderSection('III', 'PHẦN III. ĐÁP ÁN CÂU HỎI TRẢ LỜI NGẮN');
 
-    parts.push(
-      wParagraph(wRun('II. BẢN ĐẶC TẢ ĐỀ KIỂM TRA ĐÃ LƯU', { bold: true, sizeHalfPt: 26, color: '0369A1' }), {
-        spaceBefore: 180,
-        spaceAfter: 80,
-      })
-    );
-
-    if (exam.specsData && exam.specsData.length > 0) {
-      if (exam.specsOutdated) {
-        parts.push(
-          wParagraph(
-            wRun('Lưu ý: Bản đặc tả này có thể đã cũ do nội dung câu hỏi trong đề vừa được chỉnh sửa.', {
-              italic: true,
-              sizeHalfPt: 22,
-              color: 'B45309',
-            })
-          )
-        );
-      }
-      const headers = ['Chủ đề', 'Mức độ', 'Yêu cầu cần đạt (GDPT 2018)', 'Số câu', 'Câu số'];
-      const rows = exam.specsData.map((r) => [
-        r.topic,
-        LEVEL_LABELS[r.level] || r.level,
-        r.requirement,
-        String(r.questionCount),
-        r.questionNumbers || '—',
-      ]);
-      parts.push(wTable(headers, rows));
-    } else {
-      parts.push(
-        wParagraph(
-          wRun('Đề kiểm tra này chưa có dữ liệu Bản đặc tả được lưu.', {
-            italic: true,
-            sizeHalfPt: 24,
-            color: '64748B',
-          })
-        )
-      );
-    }
-  } else {
-    // Modes 1, 2, 3: Questions
-    for (let idx = 0; idx < questions.length; idx++) {
-      const q = questions[idx];
-      const qScore = exam.questionScores?.[q.id];
-      const scoreTag = qScore !== undefined ? ` (${qScore} điểm)` : '';
-
-      parts.push(
-        wParagraph(
-          wRun(`Câu ${idx + 1}${scoreTag}: `, { bold: true, sizeHalfPt: 24, color: '0F172A' }) +
-            richSnippetToWordXmlRuns(q.prompt, { sizeHalfPt: 24 }),
-          { spaceBefore: 100, spaceAfter: 60 }
-        )
-      );
-
-      if (q.formulaLatex && q.formulaLatex.trim()) {
-        parts.push(wParagraph(latexToWordOmml(q.formulaLatex, true), { align: 'center', spaceBefore: 40, spaceAfter: 60 }));
-      }
-
-      if (q.imageDataUrl) {
-        const img = await registerImage(q.imageDataUrl);
-        if (img) parts.push(wDrawingParagraph(img, imgCounter));
-      }
-
-      if (q.circuitSvg) {
-        const img = await registerImage(q.circuitSvg);
-        if (img) parts.push(wDrawingParagraph(img, imgCounter, 'Sơ đồ mạch điện'));
-      }
-
-      if (q.graphData && q.graphData.points.length >= 2) {
-        const svg = graphDataToSvgString(q.graphData);
-        const img = await registerImage(svg);
-        if (img) parts.push(wDrawingParagraph(img, imgCounter, q.graphData.title));
-      }
-
-      if (q.tableData && q.tableData.headers.length > 0) {
-        parts.push(wTable(q.tableData.headers, q.tableData.rows));
-      }
-
-      if (q.format === 'trac-nghiem' && q.options) {
-        q.options.forEach((opt, oi) => {
-          const letter = String.fromCharCode(65 + oi);
-          const isCorrect = mode !== 'exam-only' && q.correctIndex === oi;
-          const prefix = isCorrect ? `[Đáp án đúng] ${letter}. ` : `${letter}. `;
-          parts.push(
-            wParagraph(
-              wRun(prefix, {
-                bold: isCorrect,
-                sizeHalfPt: 24,
-                color: isCorrect ? '15803D' : '0F172A',
-              }) + richSnippetToWordXmlRuns(opt, { bold: isCorrect, sizeHalfPt: 24 }),
-              { spaceBefore: 20, spaceAfter: 40 }
-            )
-          );
-        });
-      }
-
-      if (q.format === 'dung-sai' && q.options) {
-        q.options.forEach((stmt, si) => {
-          const letter = String.fromCharCode(97 + si);
-          const cleanStmt = stmt.replace(/^[a-d]\)\s*/i, '');
-          const ansSuffix =
-            mode !== 'exam-only'
-              ? `  [${q.trueFalseAnswers?.[si] ? 'ĐÚNG' : 'SAI'}]`
-              : '';
-          parts.push(
-            wParagraph(
-              wRun(`${letter}) `, { bold: true, sizeHalfPt: 24 }) +
-                richSnippetToWordXmlRuns(cleanStmt, { sizeHalfPt: 24 }) +
-                (ansSuffix
-                  ? wRun(ansSuffix, {
-                      bold: true,
-                      sizeHalfPt: 22,
-                      color: q.trueFalseAnswers?.[si] ? '15803D' : 'B91C1C',
-                    })
-                  : ''),
-              { spaceBefore: 20, spaceAfter: 40 }
-            )
-          );
-        });
-      }
-
-      if (q.format === 'tra-loi-ngan') {
-        if (mode === 'exam-only') {
-          parts.push(
-            wParagraph(
-              wRun(
-                `Đáp số của học sinh: ............................${q.shortUnit ? ` (${q.shortUnit})` : ''}`,
-                { italic: true, sizeHalfPt: 23, color: '475569' }
-              )
-            )
-          );
-        } else {
-          parts.push(
-            wParagraph(
-              wRun(`Đáp án chuẩn: ${q.shortAnswer || '—'}${q.shortUnit ? ` ${q.shortUnit}` : ''}`, {
-                bold: true,
-                sizeHalfPt: 24,
-                color: '15803D',
-              })
-            )
-          );
-        }
-      }
-    }
-
-    // Answer Key Summary Table for mode 2 & mode 3
-    if (mode === 'exam-with-answers' || mode === 'exam-with-solutions') {
-      parts.push(
-        wParagraph(wRun('BẢNG ĐÁP ÁN TỔNG HỢP', { bold: true, sizeHalfPt: 26, color: '0369A1' }), {
-          spaceBefore: 200,
-          spaceAfter: 80,
-        })
-      );
-      const ansHeaders = ['Câu', 'Dạng câu hỏi', 'Đáp án đúng', 'Điểm'];
-      const ansRows = questions.map((q, idx) => [
-        `Câu ${idx + 1}`,
-        q.format === 'trac-nghiem'
-          ? 'Nhiều lựa chọn'
-          : q.format === 'dung-sai'
-          ? 'Đúng / Sai'
-          : 'Trả lời ngắn',
-        getFormatAnswerSummary(q),
-        exam.questionScores?.[q.id] !== undefined ? String(exam.questionScores[q.id]) : '—',
-      ]);
-      parts.push(wTable(ansHeaders, ansRows));
-    }
-
-    // Detailed Solutions Section for mode 3
-    if (mode === 'exam-with-solutions') {
-      parts.push(
-        wParagraph(wRun('HƯỚNG DẪN GIẢI CHI TIẾT', { bold: true, sizeHalfPt: 26, color: '0369A1' }), {
-          spaceBefore: 200,
-          spaceAfter: 80,
-        })
-      );
-      questions.forEach((q, idx) => {
-        const hasSolution = !!(q.solution && q.solution.replace(/<[^>]+>/g, '').trim());
-        parts.push(
-          wParagraph(
-            wRun(`Lời giải Câu ${idx + 1}: `, { bold: true, sizeHalfPt: 24, color: '0F172A' }) +
-              (hasSolution
-                ? richSnippetToWordXmlRuns(q.solution, { sizeHalfPt: 24 })
-                : wRun('Chưa có dữ liệu lời giải chi tiết được lưu.', {
-                    italic: true,
-                    sizeHalfPt: 23,
-                    color: '64748B',
-                  })),
-            { spaceBefore: 60, spaceAfter: 60 }
-          )
-        );
-        if (q.format === 'dung-sai' && q.trueFalseSolutions?.some((s) => s.trim())) {
-          q.trueFalseSolutions.forEach((sol, si) => {
-            if (!sol.trim()) return;
-            parts.push(
-              wParagraph(
-                wRun(`  - Ý ${String.fromCharCode(97 + si)}): `, { bold: true, sizeHalfPt: 22 }) +
-                  richSnippetToWordXmlRuns(sol, { sizeHalfPt: 22 }),
-                { spaceBefore: 10, spaceAfter: 30 }
-              )
-            );
-          });
-        }
-      });
-    }
-  }
-
-  parts.push(
-    wParagraph(
-      wRun('Copyright @ 2026 - Phát triển bởi Thầy Hồ Nguyễn Đa Thiện', {
-        italic: true,
-        sizeHalfPt: 20,
-        color: '64748B',
-      }),
-      { align: 'center', spaceBefore: 240, spaceAfter: 40 }
-    )
-  );
-
-  return packageDocxZip(parts.join('\n'), images);
+  return packageDocxZip(parts.join('\n'), []);
 }
 
 export async function exportExamToDocx(
@@ -767,16 +967,116 @@ export async function exportExamToDocx(
   filename?: string
 ): Promise<void> {
   const blob = await buildExamDocxBlob(exam, questions, mode);
-  const modeSuffix =
+  const kind =
     mode === 'exam-only'
       ? 'de-thi'
       : mode === 'exam-with-answers'
-      ? 'kem-dap-an'
+      ? 'dap-an'
       : mode === 'exam-with-solutions'
-      ? 'kem-loi-giai'
-      : 'ma-tran-dac-ta';
-  const targetName = filename || `${exam.id}-${modeSuffix}.docx`;
-  triggerBlobDownload(blob, targetName);
+      ? 'huong-dan-cham'
+      : 'ma-tran';
+  const targetName = filename || buildOfficialExamFilename(exam, kind, 'docx');
+  triggerBinaryDownload(blob, targetName);
+}
+
+export async function exportMergedExamSetToDocx(
+  variants: ExamPaper[],
+  bank: QuestionItem[],
+  mode: DocxExportMode,
+  filename?: string
+): Promise<void> {
+  const blob = await buildMergedExamSetDocxBlob(variants, bank, mode);
+  const first = variants[0];
+  const suffix =
+    mode === 'exam-only'
+      ? `Bo${variants.length}MaDe`
+      : mode === 'exam-with-answers'
+      ? `Bo${variants.length}MaDe_DapAn`
+      : `HuongDanCham_${variants.length}MaDe`;
+  const targetName =
+    filename ||
+    (first
+      ? buildOfficialExamFilename({ ...first, examCode: undefined }, suffix, 'docx')
+      : `BoDeVatLy_${variants.length}MaDe.docx`);
+  triggerBinaryDownload(blob, targetName);
+}
+
+export async function exportMasterAnswerKeyToDocx(
+  matrix: MasterAnswerKeyMatrix,
+  meta: Pick<ExamPaper | ExamSet, 'subject' | 'grade' | 'examType' | 'durationMinutes'>,
+  filename?: string
+): Promise<void> {
+  const blob = await buildMasterAnswerKeyDocxBlob(matrix, meta);
+  const targetName = filename || buildOfficialExamFilename(meta, 'dap-an-tong-hop', 'docx');
+  triggerBinaryDownload(blob, targetName);
+}
+
+export async function exportExamSetDocxZip(
+  variants: ExamPaper[],
+  bank: QuestionItem[],
+  mode: DocxExportMode = 'exam-only',
+  options?: { includeMasterAnswerXlsx?: boolean; includeMasterAnswerDocx?: boolean; title?: string }
+): Promise<void> {
+  const blob = await buildExamSetDocxZipBlob(variants, bank, mode, options);
+  const first = variants[0];
+  const name = first
+    ? buildOfficialExamFilename(
+        { ...first, examCode: undefined },
+        `${variants.length}MaDe_Word`,
+        'zip'
+      )
+    : `BoDe_${variants.length}MaDe_Word.zip`;
+  triggerBinaryDownload(blob, name);
+}
+
+export async function buildExamSetDocxZipBlob(
+  variants: ExamPaper[],
+  bank: QuestionItem[],
+  mode: DocxExportMode = 'exam-only',
+  options?: { includeMasterAnswerXlsx?: boolean; includeMasterAnswerDocx?: boolean; title?: string }
+): Promise<Blob> {
+  const sorted = sortExamsByCode(variants);
+  const zip = new JSZip();
+
+  const kind =
+    mode === 'exam-only'
+      ? 'de-thi'
+      : mode === 'exam-with-answers'
+      ? 'dap-an'
+      : mode === 'exam-with-solutions'
+      ? 'huong-dan-cham'
+      : 'ma-tran';
+
+  for (const ex of sorted) {
+    const qs = resolveExamQuestions(ex, bank);
+    const docxBlob = await buildExamDocxBlob(ex, qs, mode);
+    const fname = buildOfficialExamFilename(ex, kind, 'docx');
+    zip.file(fname, docxBlob);
+  }
+
+  if (sorted.length > 0 && (options?.includeMasterAnswerXlsx ?? true)) {
+    const matrix = buildMasterAnswerKeyMatrix(sorted, bank, options?.title || sorted[0].title);
+    const xlsxBlob = await buildMasterAnswerKeyXlsxBlob(matrix, sorted[0]);
+    const xlsxName = buildOfficialExamFilename(
+      { ...sorted[0], examCode: undefined },
+      'dap-an-tong-hop',
+      'xlsx'
+    );
+    zip.file(xlsxName, xlsxBlob);
+  }
+
+  if (sorted.length > 0 && options?.includeMasterAnswerDocx) {
+    const matrix = buildMasterAnswerKeyMatrix(sorted, bank, options?.title || sorted[0].title);
+    const keyDocxBlob = await buildMasterAnswerKeyDocxBlob(matrix, sorted[0]);
+    const keyName = buildOfficialExamFilename(
+      { ...sorted[0], examCode: undefined },
+      'dap-an-tong-hop',
+      'docx'
+    );
+    zip.file(keyName, keyDocxBlob);
+  }
+
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
 }
 
 // ==================== GENERIC RICH CONTENT .DOCX BUILDER ====================
@@ -784,22 +1084,25 @@ export async function exportExamToDocx(
 export async function buildRichDocxBlob(
   title: string,
   htmlBody: string,
-  subtitle = 'Học liệu xuất từ PHYSICS LAB SMART 2026 — Phòng thí nghiệm Vật lý thông minh'
+  subtitle = ''
 ): Promise<Blob> {
   const parts: string[] = [
-    wParagraph(wRun(title.toUpperCase(), { bold: true, sizeHalfPt: 30, color: '0F172A' }), {
+    wParagraph(wRun(title.toUpperCase(), { bold: true, sizeHalfPt: 28, color: '000000' }), {
       align: 'center',
       spaceBefore: 40,
       spaceAfter: 60,
     }),
-    wParagraph(wRun(subtitle, { italic: true, sizeHalfPt: 22, color: '475569' }), {
-      align: 'center',
-      spaceBefore: 0,
-      spaceAfter: 120,
-    }),
   ];
+  if (subtitle.trim()) {
+    parts.push(
+      wParagraph(wRun(subtitle, { italic: true, sizeHalfPt: 24, color: '334155' }), {
+        align: 'center',
+        spaceBefore: 0,
+        spaceAfter: 100,
+      })
+    );
+  }
 
-  // Extract <table> blocks and paragraphs cleanly
   const tableRegex = /<table[\s\S]*?<\/table>/gi;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
@@ -814,8 +1117,8 @@ export async function buildRichDocxBlob(
       const isHeading = /^<h[1-3]/i.test(blk);
       const runs = richSnippetToWordXmlRuns(blk, {
         bold: isHeading,
-        sizeHalfPt: isHeading ? 26 : 24,
-        color: isHeading ? '0369A1' : '0F172A',
+        sizeHalfPt: isHeading ? 28 : 26,
+        color: '000000',
       });
       if (runs) parts.push(wParagraph(runs));
     });
@@ -842,17 +1145,6 @@ export async function buildRichDocxBlob(
     pushTextBlock(htmlBody.slice(lastIdx));
   }
 
-  parts.push(
-    wParagraph(
-      wRun('Copyright @ 2026 - Phát triển bởi Thầy Hồ Nguyễn Đa Thiện', {
-        italic: true,
-        sizeHalfPt: 20,
-        color: '64748B',
-      }),
-      { align: 'center', spaceBefore: 240, spaceAfter: 40 }
-    )
-  );
-
   return packageDocxZip(parts.join('\n'), []);
 }
 
@@ -863,5 +1155,8 @@ export async function exportRichContentToDocx(
   subtitle?: string
 ): Promise<void> {
   const blob = await buildRichDocxBlob(title, htmlBody, subtitle);
-  triggerBlobDownload(blob, filename);
+  triggerBinaryDownload(
+    blob,
+    filename.endsWith('.docx') ? filename : `${filename.replace(/\.doc$/i, '')}.docx`
+  );
 }

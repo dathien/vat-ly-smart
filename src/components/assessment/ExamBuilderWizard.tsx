@@ -7,14 +7,17 @@ import {
   ArrowUp,
   CheckCircle2,
   ClipboardCheck,
+  Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
   Lock,
   Plus,
+  Printer,
   RefreshCw,
   Save,
   Search,
+  Shuffle,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -23,12 +26,20 @@ import {
   ExamConfig,
   ExamMatrixRow,
   ExamPaper,
+  ExamSet,
   ExamSpecRow,
   ExamType,
   GradeLevel,
   QuestionFormat,
   QuestionItem,
 } from '../../types/physics';
+import {
+  buildMasterAnswerKeyMatrix,
+  formatCodePreviewList,
+  generateMultiCodeExamSet,
+  stripOptionPrefix,
+  validateMultiCodeSetup,
+} from '../../utils/examShuffleEngine';
 import {
   EXAM_TYPE_LABELS,
   EXAM_TYPE_PRESETS,
@@ -38,15 +49,31 @@ import {
   computeExamTotalScore,
   generateSpecsFromQuestions,
   recomputeMatrixFromQuestions,
+  resolveExamQuestions,
   validateExamCompleteness,
 } from '../../utils/examSync';
+import {
+  exportExamSetDocxZip,
+  exportExamSetPackageZip,
+  exportMasterAnswerKeyToDocx,
+  exportMasterAnswerKeyToPdfFile,
+  exportMasterAnswerKeyToXlsx,
+  exportMergedExamSetToDocx,
+  exportMergedExamSetToPdfFile,
+  printMasterAnswerKeyA4,
+} from '../../utils/exportUtils';
 import { MathFormula, MathText } from '../common/MathText';
 import { PhysicsCircuitSvg, PhysicsGraphSvg, PhysicsTableView } from '../common/PhysicsVisuals';
 
 interface ExamBuilderWizardProps {
   questions: QuestionItem[];
+  existingExams?: ExamPaper[];
+  existingSets?: ExamSet[];
   onAddExam: (exam: ExamPaper) => void;
+  onAddExamBatch?: (newExams: ExamPaper[], newSet?: ExamSet) => void;
 }
+
+const QUICK_CODE_COUNTS = [1, 2, 3, 4, 5, 10, 20, 40];
 
 const WIZARD_STEPS = [
   { num: 1, title: 'Chọn khối lớp' },
@@ -87,7 +114,13 @@ function normalizePrompt(prompt: string): string {
   return (prompt || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions, onAddExam }) => {
+export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({
+  questions,
+  existingExams = [],
+  existingSets = [],
+  onAddExam,
+  onAddExamBatch,
+}) => {
   const [step, setStep] = useState<number>(1);
 
   // Step 1–3: Metadata & Structure Config
@@ -97,9 +130,15 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
   const [examTitle, setExamTitle] = useState<string>(() =>
     defaultExamTitle(12, 'Cả năm', 'tot-nghiep-thpt')
   );
-  const [examCode, setExamCode] = useState<string>('101');
+  const [variantCountInput, setVariantCountInput] = useState<string>('1');
+  const [startCodeInput, setStartCodeInput] = useState<string>('101');
   const [teacherNote, setTeacherNote] = useState<string>('');
   const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
+
+  const codeValidation = useMemo(
+    () => validateMultiCodeSetup(variantCountInput, startCodeInput, existingExams, existingSets),
+    [variantCountInput, startCodeInput, existingExams, existingSets]
+  );
 
   const [config, setConfig] = useState<ExamConfig>(() => {
     const p = EXAM_TYPE_PRESETS['tot-nghiep-thpt'];
@@ -272,6 +311,18 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
   const [previewRevealAnswers, setPreviewRevealAnswers] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState<{
+    cur: number;
+    total: number;
+    code: string;
+  } | null>(null);
+  const [generatedBatchResult, setGeneratedBatchResult] = useState<{
+    examSet: ExamSet;
+    variants: ExamPaper[];
+    specialNotes: string[];
+    warning?: string;
+  } | null>(null);
 
   const assembleUniqueExam = (poolOverride?: QuestionItem[]) => {
     const sourcePool = poolOverride ?? scopedPool;
@@ -281,7 +332,6 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
     const pickForFormat = (fmt: QuestionFormat, targetCount: number): QuestionItem[] => {
       if (targetCount <= 0) return [];
       const candidates = sourcePool.filter((q) => q.format === fmt);
-      // Prioritize selected grade first if cross-grade fallback enabled, and spread across chapters & levels
       const sorted = [...candidates].sort((a, b) => {
         if (a.grade === grade && b.grade !== grade) return -1;
         if (b.grade === grade && a.grade !== grade) return 1;
@@ -308,9 +358,9 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
     setAssembledQuestions(combined);
     setQuestionScores(scores);
     setSaveError(null);
+    setGeneratedBatchResult(null);
   };
 
-  // Auto-populate when first entering step 8 if empty
   useEffect(() => {
     if (step === 8 && assembledQuestions.length === 0 && scopedPool.length > 0) {
       assembleUniqueExam();
@@ -337,7 +387,7 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
       grade,
       examType,
       semester,
-      examCode: examCode.trim() || undefined,
+      examCode: codeValidation.codes[0] || startCodeInput.trim() || '101',
       durationMinutes: config.durationMinutes,
       createdAt: new Date().toISOString().slice(0, 10),
       questionIds: assembledQuestions.map((q) => q.id),
@@ -361,7 +411,8 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
     grade,
     examType,
     semester,
-    examCode,
+    codeValidation.codes,
+    startCodeInput,
     config,
     teacherNote,
     selectedChapters,
@@ -372,10 +423,17 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
     [draftExamObject, questions, assembledQuestions]
   );
 
-  const handleSaveExam = (saveMode: 'draft' | 'complete-lock') => {
+  const handleSaveExam = async (saveMode: 'draft' | 'complete-lock') => {
+    if (isGenerating) return;
     setSaveError(null);
+    setSavedNotice(null);
+
     if (!examTitle.trim()) {
-      setSaveError('Vui lòng nhập tên đề kiểm tra trước khi lưu.');
+      setSaveError('Vui lòng nhập tên đề kiểm tra trước khi tạo đề.');
+      return;
+    }
+    if (!codeValidation.valid) {
+      setSaveError(codeValidation.errors[0] || 'Cấu hình số lượng hoặc mã đề bắt đầu chưa hợp lệ.');
       return;
     }
     if (assembledQuestions.length === 0) {
@@ -389,22 +447,70 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
       return;
     }
 
-    const newExam: ExamPaper = {
+    const baseExam: ExamPaper = {
       ...draftExamObject,
-      id: `exam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `base-${Date.now()}`,
       published: saveMode === 'complete-lock',
       locked: saveMode === 'complete-lock' && completenessReport.isComplete,
       isComplete: completenessReport.isComplete,
     };
 
-    onAddExam(newExam);
-    setSavedNotice(
-      saveMode === 'complete-lock'
-        ? `Đã lưu & khóa hoàn chỉnh "${newExam.title}" (${assembledQuestions.length} câu · ${completenessReport.totalScore} điểm) vào Kho đề kiểm tra!`
-        : `Đã lưu bản nháp "${newExam.title}" (${assembledQuestions.length} câu — ${
-            completenessReport.isComplete ? 'Đủ cấu trúc' : 'Chưa hoàn chỉnh'
-          }) vào Kho đề kiểm tra.`
-    );
+    if (codeValidation.quantity === 1) {
+      const singleExam: ExamPaper = {
+        ...baseExam,
+        id: `exam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        examCode: codeValidation.codes[0],
+      };
+      onAddExam(singleExam);
+      setGeneratedBatchResult(null);
+      setSavedNotice(
+        saveMode === 'complete-lock'
+          ? `Đã tạo & khóa hoàn chỉnh "${singleExam.title}" (Mã đề ${singleExam.examCode} · ${assembledQuestions.length} câu · ${completenessReport.totalScore} điểm) trong Kho đề!`
+          : `Đã tạo bản nháp "${singleExam.title}" (Mã đề ${singleExam.examCode} · ${assembledQuestions.length} câu) trong Kho đề.`
+      );
+      return;
+    }
+
+    // Multi-code batch generation (2..100 codes)
+    setIsGenerating(true);
+    setGenerationProgress({
+      cur: 0,
+      total: codeValidation.quantity,
+      code: codeValidation.codes[0] || '',
+    });
+
+    try {
+      const baseQs = resolveExamQuestions(baseExam, questions);
+      const res = await generateMultiCodeExamSet({
+        baseExam,
+        baseQuestions: baseQs,
+        codes: codeValidation.codes,
+        onProgress: (cur, total, code) => setGenerationProgress({ cur, total, code }),
+        yieldBetweenCodes: true,
+      });
+
+      if (onAddExamBatch) {
+        onAddExamBatch(res.variants, res.examSet);
+      } else {
+        res.variants.forEach((v) => onAddExam(v));
+      }
+
+      setGeneratedBatchResult({
+        examSet: res.examSet,
+        variants: res.variants,
+        specialNotes: res.specialNotes,
+        warning: res.warning,
+      });
+
+      setSavedNotice(
+        `Đã tạo thành công bộ đề "${res.examSet.title}" gồm ${res.variants.length} mã đề (${formatCodePreviewList(
+          res.examSet.codes
+        )}) và lưu vào Kho đề kiểm tra!`
+      );
+    } finally {
+      setIsGenerating(false);
+      setGenerationProgress(null);
+    }
   };
 
   const replaceQuestionInSlot = (slotIdx: number, replacement: QuestionItem) => {
@@ -665,27 +771,92 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
               })}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-200">
-              <div className="md:col-span-2">
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Tên đề kiểm tra</label>
-                <input
-                  value={examTitle}
-                  onChange={(e) => {
-                    setTitleManuallyEdited(true);
-                    setExamTitle(e.target.value);
-                  }}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 font-semibold text-sm"
-                />
+            <div className="space-y-4 pt-3 border-t border-slate-200">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="md:col-span-6">
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Tên đề kiểm tra</label>
+                  <input
+                    value={examTitle}
+                    onChange={(e) => {
+                      setTitleManuallyEdited(true);
+                      setExamTitle(e.target.value);
+                    }}
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 font-semibold text-sm"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">
+                    Số lượng mã đề (1–100)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    step={1}
+                    value={variantCountInput}
+                    onChange={(e) => setVariantCountInput(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 font-mono font-bold text-sm"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Mã đề bắt đầu</label>
+                  <input
+                    value={startCodeInput}
+                    onChange={(e) => setStartCodeInput(e.target.value)}
+                    placeholder="VD: 101 hoặc 001"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 font-mono font-bold text-sm"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Mã đề (tùy chọn)</label>
-                <input
-                  value={examCode}
-                  onChange={(e) => setExamCode(e.target.value)}
-                  placeholder="VD: 101"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm"
-                />
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-600 mr-1">Chọn nhanh số lượng mã đề:</span>
+                {QUICK_CODE_COUNTS.map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setVariantCountInput(String(cnt))}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                      Number(variantCountInput) === cnt
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {cnt} đề
+                  </button>
+                ))}
               </div>
+
+              {codeValidation.codes.length > 0 && (
+                <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200 text-xs text-slate-800 break-words">
+                  <span className="font-bold text-sky-900">
+                    Danh sách mã đề sẽ tạo ({codeValidation.codes.length} mã):{' '}
+                  </span>
+                  <span className="font-mono font-bold text-sky-800">
+                    {formatCodePreviewList(codeValidation.codes)}
+                  </span>
+                </div>
+              )}
+
+              {!codeValidation.valid && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs space-y-1.5">
+                  {codeValidation.errors.map((err, i) => (
+                    <div key={i} className="font-semibold flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                      <span>{err}</span>
+                    </div>
+                  ))}
+                  {codeValidation.suggestedStartCode && (
+                    <button
+                      type="button"
+                      onClick={() => setStartCodeInput(codeValidation.suggestedStartCode!)}
+                      className="px-3 py-1 rounded-lg bg-white border border-rose-400 text-rose-900 font-bold hover:bg-rose-100"
+                    >
+                      Dùng mã bắt đầu gợi ý chưa trùng: {codeValidation.suggestedStartCode}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1281,13 +1452,18 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
             </div>
 
             <div className="pls-a4-sheet space-y-5 text-slate-900">
-              <div className="text-center border-b-2 border-slate-800 pb-4 space-y-1">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  PHYSICS LAB SMART 2026 · MÃ ĐỀ {examCode || '001'}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 border-b-2 border-slate-800 pb-4">
+                <div className="sm:col-span-4 text-center space-y-1">
+                  <div className="text-xs font-bold uppercase text-slate-800">TRƯỜNG THPT · TỔ VẬT LÝ</div>
+                  <div className="inline-block px-3 py-0.5 border border-slate-800 text-xs font-bold font-mono">
+                    MÃ ĐỀ {codeValidation.codes[0] || startCodeInput || '101'}
+                  </div>
                 </div>
-                <h3 className="pls-exam-title uppercase text-slate-950">{examTitle}</h3>
-                <div className="text-sm font-semibold text-slate-700">
-                  Môn: Vật lý · Khối {grade} · {EXAM_TYPE_LABELS[examType]} · Thời gian: {config.durationMinutes} phút · {assembledQuestions.length} câu ({completenessReport.totalScore} điểm)
+                <div className="sm:col-span-8 text-center space-y-1">
+                  <h3 className="pls-exam-title uppercase text-slate-950">{examTitle}</h3>
+                  <div className="text-sm font-semibold text-slate-700">
+                    Môn: Vật lý · Khối {grade} · {EXAM_TYPE_LABELS[examType]} · Thời gian: {config.durationMinutes} phút · {assembledQuestions.length} câu ({completenessReport.totalScore} điểm)
+                  </div>
                 </div>
               </div>
 
@@ -1321,7 +1497,7 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
                               }`}
                             >
                               <strong className="mr-1.5">{String.fromCharCode(65 + oi)}.</strong>
-                              <MathText content={opt} inline />
+                              <MathText content={stripOptionPrefix(opt, 'trac-nghiem')} inline />
                             </div>
                           );
                         })}
@@ -1334,7 +1510,7 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
                           <div key={si} className="flex justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-sm">
                             <span>
                               <strong>{String.fromCharCode(97 + si)})</strong>{' '}
-                              <MathText content={opt.replace(/^[a-d]\)\s*/i, '')} inline />
+                              <MathText content={stripOptionPrefix(opt, 'dung-sai')} inline />
                             </span>
                             {previewRevealAnswers && (
                               <span className="font-bold text-emerald-700">
@@ -1358,10 +1534,12 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
           </div>
         )}
 
-        {/* STEP 11: Lưu đề */}
+        {/* STEP 11: Tạo nhiều mã đề & Lưu đề */}
         {step === 11 && (
           <div className="space-y-5">
-            <h2 className="pls-exam-title text-slate-900">Bước 11. Kiểm định toàn diện & Lưu đề vào Kho</h2>
+            <h2 className="pls-exam-title text-slate-900">
+              Bước 11. Thiết lập Tạo nhiều mã đề, Kiểm định & Lưu vào Kho
+            </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
@@ -1386,6 +1564,103 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
               </div>
             </div>
 
+            {/* Multi-code setup directly adjustable right before generation */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-300 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <Shuffle className="w-4 h-4 text-sky-600" />
+                  Cấu hình Sinh nhiều mã đề & Xáo trộn đề tự động
+                </div>
+                <span className="text-xs text-slate-600">
+                  Xáo trộn thứ tự câu trong từng phần, đảo toàn bộ 4 phương án A/B/C/D & 4 ý Đúng/Sai a/b/c/d
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="md:col-span-6">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tên đề kiểm tra</label>
+                  <input
+                    value={examTitle}
+                    onChange={(e) => {
+                      setTitleManuallyEdited(true);
+                      setExamTitle(e.target.value);
+                    }}
+                    className="w-full min-h-[42px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Số lượng mã đề (1–100)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    step={1}
+                    value={variantCountInput}
+                    onChange={(e) => setVariantCountInput(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-mono font-bold text-sm"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Mã đề bắt đầu</label>
+                  <input
+                    value={startCodeInput}
+                    onChange={(e) => setStartCodeInput(e.target.value)}
+                    placeholder="VD: 101 hoặc 001"
+                    className="w-full min-h-[42px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-mono font-bold text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-600 mr-1">Chọn nhanh:</span>
+                {QUICK_CODE_COUNTS.map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setVariantCountInput(String(cnt))}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-bold ${
+                      Number(variantCountInput) === cnt
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {cnt} đề
+                  </button>
+                ))}
+              </div>
+
+              {codeValidation.codes.length > 0 && (
+                <div className="p-2.5 rounded-lg bg-white border border-sky-200 text-xs text-slate-800 break-words">
+                  <span className="font-bold text-sky-900">
+                    Xem trước danh sách mã đề ({codeValidation.codes.length} mã):{' '}
+                  </span>
+                  <span className="font-mono font-bold text-sky-800">
+                    {formatCodePreviewList(codeValidation.codes)}
+                  </span>
+                </div>
+              )}
+
+              {!codeValidation.valid && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-900 text-xs space-y-1.5">
+                  {codeValidation.errors.map((err, i) => (
+                    <div key={i} className="font-semibold flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                      <span>{err}</span>
+                    </div>
+                  ))}
+                  {codeValidation.suggestedStartCode && (
+                    <button
+                      type="button"
+                      onClick={() => setStartCodeInput(codeValidation.suggestedStartCode!)}
+                      className="px-3 py-1 rounded bg-white border border-rose-400 text-rose-900 font-bold hover:bg-rose-100"
+                    >
+                      Dùng mã bắt đầu gợi ý chưa trùng: {codeValidation.suggestedStartCode}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {!completenessReport.isComplete ? (
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-2">
                 <div className="flex items-center gap-2 text-amber-950 font-bold text-sm">
@@ -1402,7 +1677,7 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
               <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 flex items-center gap-2 text-emerald-950 font-semibold text-sm">
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                 <span>
-                  Đề thi đạt chuẩn hoàn chỉnh 100%: đủ số lượng câu, không trùng câu hỏi, đủ đáp án – lời giải – ma trận – bản đặc tả và khớp thang điểm {config.totalScore}.
+                  Đề gốc đạt chuẩn hoàn chỉnh 100%: đủ số lượng câu, không trùng câu hỏi, đủ đáp án – lời giải – ma trận – bản đặc tả và khớp thang điểm {config.totalScore}.
                 </span>
               </div>
             )}
@@ -1417,32 +1692,208 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
               />
             </div>
 
+            {generationProgress && (
+              <div className="p-4 rounded-xl bg-sky-50 border border-sky-300 space-y-2">
+                <div className="text-sm font-bold text-sky-950">
+                  Đang tạo mã đề {generationProgress.code} – Hoàn thành {generationProgress.cur}/{generationProgress.total} mã đề
+                </div>
+                <div className="h-2.5 rounded-full bg-sky-200 overflow-hidden">
+                  <div
+                    className="h-full bg-sky-600 transition-all"
+                    style={{
+                      width: `${Math.round(
+                        (generationProgress.cur / Math.max(1, generationProgress.total)) * 100
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => handleSaveExam('draft')}
-                className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-sky-400 bg-sky-50 text-sky-900 font-bold text-sm hover:bg-sky-100"
+                disabled={isGenerating || !codeValidation.valid}
+                onClick={() => void handleSaveExam('draft')}
+                className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-sky-400 bg-sky-50 text-sky-900 font-bold text-sm hover:bg-sky-100 disabled:opacity-50"
               >
                 <Save className="w-4 h-4" />
-                {completenessReport.isComplete
-                  ? 'Lưu vào Kho đề (Mở chỉnh sửa)'
-                  : 'Lưu bản nháp (Chưa hoàn chỉnh)'}
+                {codeValidation.quantity <= 1
+                  ? completenessReport.isComplete
+                    ? 'Tạo đề kiểm tra (Mở chỉnh sửa)'
+                    : 'Lưu bản nháp (Chưa hoàn chỉnh)'
+                  : completenessReport.isComplete
+                  ? `Tạo ${codeValidation.quantity} mã đề (Mở chỉnh sửa)`
+                  : `Lưu bản nháp ${codeValidation.quantity} mã đề`}
               </button>
 
               <button
                 type="button"
-                disabled={!completenessReport.isComplete}
-                onClick={() => handleSaveExam('complete-lock')}
+                disabled={!completenessReport.isComplete || isGenerating || !codeValidation.valid}
+                onClick={() => void handleSaveExam('complete-lock')}
                 className={`inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl font-bold text-sm ${
-                  completenessReport.isComplete
+                  completenessReport.isComplete && !isGenerating && codeValidation.valid
                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                     : 'bg-slate-200 text-slate-500 cursor-not-allowed'
                 }`}
               >
                 <Lock className="w-4 h-4" />
-                Lưu hoàn chỉnh & Khóa phiên bản phát hành
+                {codeValidation.quantity <= 1
+                  ? 'Tạo đề kiểm tra & Khóa phát hành'
+                  : `Tạo ${codeValidation.quantity} mã đề & Khóa phát hành`}
               </button>
             </div>
+
+            {/* Inline Post-Generation Master Answer Key & Batch Exports */}
+            {generatedBatchResult && (() => {
+              const masterMatrix = buildMasterAnswerKeyMatrix(
+                generatedBatchResult.variants,
+                questions,
+                generatedBatchResult.examSet.title
+              );
+              return (
+                <div className="p-5 rounded-xl border-2 border-emerald-300 bg-emerald-50/40 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900">
+                        Bảng Đáp Án Tổng Hợp ({masterMatrix.codes.length} mã đề)
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Tự động đồng bộ từ câu hỏi & đáp án đã xáo trộn cho toàn bộ các mã {formatCodePreviewList(masterMatrix.codes)}.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void exportMasterAnswerKeyToXlsx(masterMatrix, generatedBatchResult.examSet)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Xuất Excel (.xlsx)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void exportMasterAnswerKeyToDocx(masterMatrix, generatedBatchResult.examSet)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold hover:bg-sky-700"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Xuất Bảng Đáp án Word
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void exportMasterAnswerKeyToPdfFile(masterMatrix, generatedBatchResult.examSet)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Xuất Bảng Đáp án PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => printMasterAnswerKeyA4(masterMatrix)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> In Bảng Đáp án
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void exportMergedExamSetToDocx(generatedBatchResult.variants, questions, 'exam-only')
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-sky-400 bg-white text-sky-900 text-xs font-bold hover:bg-sky-50"
+                    >
+                      Xuất gộp {generatedBatchResult.variants.length} mã vào 1 Word (.docx)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void exportMergedExamSetToPdfFile(generatedBatchResult.variants, questions, false)
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-indigo-400 bg-white text-indigo-900 text-xs font-bold hover:bg-indigo-50"
+                    >
+                      Xuất gộp {generatedBatchResult.variants.length} mã vào 1 PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void exportExamSetDocxZip(generatedBatchResult.variants, questions, 'exam-only')
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-emerald-400 bg-white text-emerald-900 text-xs font-bold hover:bg-emerald-50"
+                    >
+                      Tải ZIP (Word từng mã + Excel)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void exportExamSetPackageZip(generatedBatchResult.variants, questions)
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-indigo-500 bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700"
+                    >
+                      Tải ZIP trọn bộ (Word + PDF + Excel)
+                    </button>
+                  </div>
+
+                  {generatedBatchResult.specialNotes.length > 0 && (
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
+                      <div className="font-bold">Ghi chú xử lý câu hỏi đặc biệt khi trộn:</div>
+                      <ul className="list-disc pl-5">
+                        {generatedBatchResult.specialNotes.map((n, ni) => (
+                          <li key={ni}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {generatedBatchResult.warning && (
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-950">
+                      {generatedBatchResult.warning}
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto max-h-96 bg-white rounded-lg border border-slate-200">
+                    <table className="w-full border-collapse text-xs">
+                      <thead className="bg-slate-100 sticky top-0">
+                        <tr>
+                          <th className="border border-slate-300 p-2 text-center">Phần</th>
+                          <th className="border border-slate-300 p-2 text-center">Câu</th>
+                          {masterMatrix.codes.map((c) => (
+                            <th key={c} className="border border-slate-300 p-2 text-center font-mono">
+                              Mã {c}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {masterMatrix.rows.map((r) => (
+                          <tr key={`${r.part}-${r.globalQuestionNum}`}>
+                            <td className="border border-slate-300 p-1.5 text-center font-semibold">
+                              Phần {r.part}
+                            </td>
+                            <td className="border border-slate-300 p-1.5 text-center font-bold">
+                              Câu {r.partQuestionNum}
+                            </td>
+                            {masterMatrix.codes.map((c) => (
+                              <td
+                                key={c}
+                                className="border border-slate-300 p-1.5 text-center font-mono font-bold text-emerald-800"
+                              >
+                                {r.answersByCode[c]}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

@@ -211,7 +211,7 @@ math-field.pls-mathlive-field:focus-within {
 @media print {
   @page {
     size: A4 portrait;
-    margin: 14mm 15mm;
+    margin: 20mm 20mm 20mm 25mm;
   }
   .no-print {
     display: none !important;
@@ -222,6 +222,9 @@ math-field.pls-mathlive-field:focus-within {
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    font-family: 'Times New Roman', Times, serif !important;
+    font-size: 13pt !important;
+    line-height: 1.15 !important;
   }
   .pls-a4-sheet {
     max-width: none !important;
