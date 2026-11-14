@@ -1,0 +1,6 @@
+{
+  "name": "PHYSICS LAB SMART 2026",
+  "description": "Phòng thí nghiệm Vật lý thông minh — Hệ sinh thái học tập, giảng dạy và thí nghiệm Vật lý THPT (Lớp 10, 11, 12) theo Chương trình GDPT 2018.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

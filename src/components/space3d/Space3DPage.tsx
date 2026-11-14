@@ -1,0 +1,196 @@
+import React, { useMemo, useState } from 'react';
+import { Camera, ChevronDown, ChevronUp, Pause, Play, RotateCcw } from 'lucide-react';
+import { SIMULATIONS_3D } from '../../data/simulations3d';
+import { ThreeLabViewport } from './ThreeLabViewport';
+
+interface Space3DPageProps {
+  initialSimId?: string | null;
+}
+
+export const Space3DPage: React.FC<Space3DPageProps> = ({ initialSimId }) => {
+  const [selectedId, setSelectedId] = useState<string>(initialSimId || SIMULATIONS_3D[0].id);
+  const sim = useMemo(() => SIMULATIONS_3D.find((s) => s.id === selectedId) || SIMULATIONS_3D[0], [selectedId]);
+
+  const [params, setParams] = useState<Record<string, number>>(() => {
+    const o: Record<string, number> = {};
+    sim.params.forEach((p) => (o[p.key] = p.defaultValue));
+    return o;
+  });
+
+  React.useEffect(() => {
+    const o: Record<string, number> = {};
+    sim.params.forEach((p) => (o[p.key] = p.defaultValue));
+    setParams(o);
+  }, [sim]);
+
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [camReq, setCamReq] = useState<{ pos: [number, number, number]; target: [number, number, number]; seq: number } | null>(null);
+  const [snapSeq, setSnapSeq] = useState(0);
+  const [webglWarning, setWebglWarning] = useState<string | null>(null);
+
+  return (
+    <div className="space-y-4">
+      {/* Header & Model Picker Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
+        <div>
+          <h1 className="text-xl font-display font-bold text-slate-900">Không gian mô phỏng Vật lý 3D</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {SIMULATIONS_3D.length} mô hình WebGL tương tác · Kéo chuột để xoay, cuộn để thu phóng, giữ chuột phải để di chuyển góc nhìn.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={selectedId}
+            onChange={(e) => setSelectedId(e.target.value)}
+            className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 max-w-xs"
+          >
+            {SIMULATIONS_3D.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.index}. {item.title}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => setSnapSeq((s) => s + 1)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg whitespace-nowrap"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            Chụp 3D
+          </button>
+        </div>
+      </div>
+
+      {/* Main 3D Viewport with Unobstructed Center & Collapsible Bottom Dock */}
+      <div className="relative w-full h-[560px] lg:h-[640px] rounded-2xl overflow-hidden border border-slate-300 bg-slate-950">
+        <ThreeLabViewport
+          sim={sim}
+          params={params}
+          isPlaying={isPlaying}
+          cameraPresetReq={camReq}
+          snapshotReq={snapSeq}
+          onWebGLContextError={setWebglWarning}
+        />
+
+        {/* Top-Left Minimal Spec Header (solid/rgba surface, NO backdrop-blur over WebGL) */}
+        <div
+          className="absolute top-4 left-4 max-w-md rounded-xl px-3.5 py-2.5 border border-slate-700 text-white pointer-events-auto"
+          style={{ backgroundColor: 'rgba(15, 23, 42, 0.88)' }}
+        >
+          <div className="text-[11px] text-sky-300 font-mono-tabular">
+            Mô hình 3D #{sim.index} · {sim.grade === 'Mở rộng' ? 'Mở rộng' : `Lớp ${sim.grade}`} · {sim.formula}
+          </div>
+          <div className="text-sm font-bold mt-0.5">{sim.title}</div>
+          <div className="text-xs text-slate-300 mt-1 leading-relaxed">{sim.description}</div>
+        </div>
+
+        {webglWarning && (
+          <div className="absolute top-4 right-4 bg-amber-900/90 text-amber-100 text-xs px-3 py-2 rounded-lg border border-amber-500">
+            {webglWarning}
+          </div>
+        )}
+
+        {/* Collapsible Bottom Control Dock (Zero Viewport Occlusion) */}
+        <div
+          className="absolute left-1/2 -translate-x-1/2 transition-transform duration-200 flex flex-col items-center w-[94%] max-w-[920px] pointer-events-none"
+          style={{
+            bottom: '16px',
+            transform: dockCollapsed ? 'translate(-50%, calc(100% - 34px))' : 'translate(-50%, 0)',
+          }}
+        >
+          <button
+            onClick={() => setDockCollapsed((c) => !c)}
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-t-lg text-[11px] font-semibold text-slate-200 border border-b-0 border-slate-700"
+            style={{ backgroundColor: 'rgba(15, 23, 42, 0.92)' }}
+          >
+            {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {dockCollapsed ? 'Hiện bảng điều khiển 3D' : 'Thu gọn điều khiển'}
+          </button>
+
+          <div
+            className="pointer-events-auto w-full rounded-xl border border-slate-700 px-4 py-3 text-white flex flex-wrap items-center justify-between gap-4"
+            style={{ backgroundColor: 'rgba(15, 23, 42, 0.92)' }}
+          >
+            {/* Playback & Camera Presets */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setIsPlaying((p) => !p)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white rounded-lg"
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {isPlaying ? 'Tạm dừng' : 'Tiếp tục'}
+              </button>
+              <button
+                onClick={() => {
+                  const o: Record<string, number> = {};
+                  sim.params.forEach((p) => (o[p.key] = p.defaultValue));
+                  setParams(o);
+                }}
+                className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg"
+                title="Đặt lại mặc định"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+
+              <div className="flex items-center gap-1 pl-2 border-l border-slate-700">
+                {sim.cameraPresets.map((preset, i) => (
+                  <button
+                    key={preset.label}
+                    onClick={() => setCamReq({ pos: preset.pos, target: preset.target, seq: Date.now() + i })}
+                    className="px-2.5 py-1 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md whitespace-nowrap"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Model Parameter Sliders */}
+            <div className="flex flex-wrap items-center gap-4">
+              {sim.params.map((p) => {
+                const v = params[p.key] ?? p.defaultValue;
+                return (
+                  <div key={p.key} className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-300 whitespace-nowrap">
+                      {p.label}: <strong className="font-mono-tabular text-sky-300">{v} {p.unit}</strong>
+                    </span>
+                    <input
+                      type="range"
+                      min={p.min}
+                      max={p.max}
+                      step={p.step}
+                      value={v}
+                      onChange={(e) => setParams((prev) => ({ ...prev, [p.key]: parseFloat(e.target.value) }))}
+                      className="w-24 accent-sky-500 cursor-pointer"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Quick 20-Model Grid Selector */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5">
+        {SIMULATIONS_3D.map((item) => (
+          <button
+            key={item.id}
+            onClick={() => setSelectedId(item.id)}
+            className={`p-3 rounded-xl border text-left transition-colors ${
+              item.id === selectedId
+                ? 'bg-sky-50 border-sky-500 text-sky-900'
+                : 'bg-white border-slate-200 text-slate-700 hover:border-sky-300'
+            }`}
+          >
+            <div className="text-[11px] font-mono-tabular text-slate-500">
+              3D-{String(item.index).padStart(2, '0')} · {item.grade === 'Mở rộng' ? 'Mở rộng' : `Lớp ${item.grade}`}
+            </div>
+            <div className="text-xs font-bold mt-0.5 line-clamp-2">{item.title}</div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};

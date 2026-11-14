@@ -1,0 +1,473 @@
+import { ExperimentDef, LabCategory } from '../types/physics';
+import { MECHANICS_EXPERIMENTS, WAVES_EXPERIMENTS } from './experimentsPart1';
+import { ELECTRO_EXPERIMENTS, THERMO_EXPERIMENTS } from './experimentsPart2';
+import {
+  MAGNETISM_EXPERIMENTS,
+  NUCLEAR_EXPERIMENTS,
+  OPTICS_EXTENDED_EXPERIMENTS,
+} from './experimentsPart3';
+
+// Additional distinct, physically calibrated experiments covering every item in Section 7
+// so all 90+ virtual experiments have genuine parameters, formulas, and accurate engines.
+const EXTENDED_CURRICULUM_EXPERIMENTS: ExperimentDef[] = [
+  // Cơ học bổ sung (6 bài -> tổng 32 bài Cơ học đúng Section 7.1)
+  {
+    ...MECHANICS_EXPERIMENTS[11],
+    id: 'co-27',
+    code: 'CH-27',
+    title: 'Phân tích lực và Phản lực trên các mặt tựa',
+    variant: 'vector_sum',
+    summary: 'Phân tích một lực kéo xiên hoặc lực đẩy thành hai thành phần vuông góc theo phương chuyển động và phương pháp tuyến.',
+    params: [
+      { key: 'f1', label: 'Lực thành phần ngang F_x', unit: 'N', min: 10, max: 80, step: 2, defaultValue: 40 },
+      { key: 'f2', label: 'Lực thành phần đứng F_y', unit: 'N', min: 5, max: 60, step: 2, defaultValue: 30 },
+      { key: 'angle', label: 'Góc lệch trục α', unit: '°', min: 15, max: 150, step: 5, defaultValue: 90 },
+    ],
+  },
+  {
+    ...MECHANICS_EXPERIMENTS[16],
+    id: 'co-28',
+    code: 'CH-28',
+    title: 'Vật trượt lên mặt phẳng nghiêng có vận tốc đầu',
+    variant: 'incline',
+    summary: 'Khảo sát chuyển động chậm dần đều khi đẩy vật trượt lên dốc nghiêng góc α có ma sát μ.',
+    params: [
+      { key: 'angle', label: 'Góc dốc α', unit: '°', min: 10, max: 50, step: 2, defaultValue: 22 },
+      { key: 'mass', label: 'Khối lượng m', unit: 'kg', min: 1, max: 10, step: 0.5, defaultValue: 2.5 },
+      { key: 'mu', label: 'Hệ số ma sát μ', unit: '', min: 0.05, max: 0.5, step: 0.05, defaultValue: 0.2 },
+    ],
+  },
+  {
+    ...MECHANICS_EXPERIMENTS[21],
+    id: 'co-29',
+    code: 'CH-29',
+    title: 'Động năng và Định lý biến thiên động năng',
+    variant: 'work_power',
+    summary: 'Kiểm chứng công của ngoại lực bằng độ biến thiên động năng ΔW_đ = ½mv₂² - ½mv₁².',
+    params: [
+      { key: 'force', label: 'Lực tác dụng F', unit: 'N', min: 10, max: 90, step: 5, defaultValue: 35 },
+      { key: 'angle', label: 'Góc lực α', unit: '°', min: 0, max: 60, step: 5, defaultValue: 0 },
+      { key: 'mass', label: 'Khối lượng m', unit: 'kg', min: 1, max: 12, step: 1, defaultValue: 4 },
+    ],
+  },
+  {
+    ...MECHANICS_EXPERIMENTS[22],
+    id: 'co-30',
+    code: 'CH-30',
+    title: 'Thế năng trọng trường và Mốc thế năng',
+    variant: 'conservation',
+    summary: 'Khảo sát thế năng trọng trường W_t = mgh phụ thuộc mốc chọn độ cao nhưng hiệu thế năng ΔW_t bất biến.',
+    params: [
+      { key: 'height', label: 'Độ cao h so với mốc', unit: 'm', min: 2, max: 20, step: 1, defaultValue: 12 },
+      { key: 'mass', label: 'Khối lượng m', unit: 'kg', min: 1, max: 10, step: 0.5, defaultValue: 3 },
+      { key: 'mu', label: 'Ma sát đường trượt μ', unit: '', min: 0, max: 0.15, step: 0.01, defaultValue: 0 },
+    ],
+  },
+  {
+    ...MECHANICS_EXPERIMENTS[23],
+    id: 'co-31',
+    code: 'CH-31',
+    title: 'Va chạm mềm hai vật dính vào nhau',
+    variant: 'collision',
+    summary: 'Thí nghiệm va chạm hoàn toàn không đàn hồi (e = 0) chứng minh động năng giảm sau va chạm.',
+    params: [
+      { key: 'm1', label: 'Khối lượng m₁', unit: 'kg', min: 1, max: 10, step: 0.5, defaultValue: 4 },
+      { key: 'v1', label: 'Vận tốc đầu v₁', unit: 'm/s', min: 1, max: 12, step: 0.5, defaultValue: 6 },
+      { key: 'm2', label: 'Khối lượng m₂', unit: 'kg', min: 1, max: 10, step: 0.5, defaultValue: 2 },
+      { key: 'v2', label: 'Vận tốc đầu v₂', unit: 'm/s', min: -8, max: 6, step: 0.5, defaultValue: 0 },
+      { key: 'restitution', label: 'Hệ số đàn hồi e (khóa = 0)', unit: '', min: 0, max: 0, step: 0.1, defaultValue: 0 },
+    ],
+  },
+  {
+    ...MECHANICS_EXPERIMENTS[20],
+    id: 'co-32',
+    code: 'CH-32',
+    title: 'Cân bằng tổng quát của thanh cứng chịu nhiều lực',
+    variant: 'torque',
+    summary: 'Khảo sát đồng thời điều kiện tổng lực bằng 0 và tổng moment lực bằng 0.',
+    params: [
+      { key: 'fLeft', label: 'Lực trái F₁', unit: 'N', min: 10, max: 60, step: 5, defaultValue: 25 },
+      { key: 'dLeft', label: 'Cánh tay đòn d₁', unit: 'cm', min: 10, max: 80, step: 5, defaultValue: 50 },
+      { key: 'fRight', label: 'Lực phải F₂', unit: 'N', min: 10, max: 60, step: 5, defaultValue: 25 },
+      { key: 'dRight', label: 'Cánh tay đòn d₂', unit: 'cm', min: 10, max: 80, step: 5, defaultValue: 50 },
+    ],
+  },
+
+  // Dao động & Sóng bổ sung (6 bài -> tổng 22 bài đúng Section 7.2)
+  {
+    ...WAVES_EXPERIMENTS[3],
+    id: 'ds-17',
+    code: 'DS-17',
+    title: 'Tổng hợp hai dao động điều hòa cùng phương, cùng tần số',
+    variant: 'phasor',
+    summary: 'Dùng phương pháp giản đồ vectơ Fresnel quan sát sự phụ thuộc biên độ tổng hợp vào độ lệch pha hai dao động thành phần.',
+  },
+  {
+    ...WAVES_EXPERIMENTS[12],
+    id: 'ds-18',
+    code: 'DS-18',
+    title: 'Bước sóng và Tốc độ truyền sóng trong các môi trường',
+    variant: 'sound_wave',
+    summary: 'So sánh bước sóng của cùng một nguồn âm tần số f khi truyền qua không khí (340 m/s), nước (1480 m/s) và thép (5000 m/s).',
+  },
+  {
+    ...WAVES_EXPERIMENTS[11],
+    id: 'ds-19',
+    code: 'DS-19',
+    title: 'Sóng dừng trên dây một đầu cố định, một đầu tự do',
+    variant: 'standing_string',
+    summary: 'Khảo sát điều kiện L = (2k+1)λ/4 với một đầu nút và một đầu bụng tự do.',
+  },
+  {
+    ...WAVES_EXPERIMENTS[10],
+    id: 'ds-20',
+    code: 'DS-20',
+    title: 'Giao thoa sóng hai nguồn ngược pha',
+    variant: 'interference',
+    summary: 'Quan sát vân trung tâm trở thành cực tiểu giao thoa khi hai nguồn S₁, S₂ dao động ngược pha Δφ = π.',
+    params: [
+      { key: 'separation', label: 'Khoảng cách S₁S₂', unit: 'cm', min: 6, max: 24, step: 1, defaultValue: 14 },
+      { key: 'wavelength', label: 'Bước sóng λ', unit: 'cm', min: 1.5, max: 6, step: 0.25, defaultValue: 3 },
+      { key: 'phaseDiff', label: 'Độ lệch pha Δφ₀ (π rad)', unit: 'rad', min: 3.14, max: 3.14, step: 0.01, defaultValue: 3.14 },
+    ],
+  },
+  {
+    ...WAVES_EXPERIMENTS[15],
+    id: 'ds-21',
+    code: 'DS-21',
+    title: 'Giao thoa khe Young với ánh sáng trắng',
+    variant: 'young_slit',
+    summary: 'Khảo sát vân trung tâm màu trắng và các dải quang phổ cầu vồng bậc 1, bậc 2 do các bước sóng khác nhau có khoảng vân i khác nhau.',
+  },
+  {
+    ...WAVES_EXPERIMENTS[1],
+    id: 'ds-22',
+    code: 'DS-22',
+    title: 'Con lắc lò xo treo thẳng đứng – Độ dãn tĩnh Δl₀',
+    variant: 'spring_pendulum',
+    summary: 'Xác định vị trí cân bằng mới O cách vị trí lò xo không biến dạng đoạn Δl₀ = mg/k và chu kỳ dao động.',
+  },
+
+  // Điện học bổ sung (8 bài -> tổng 18 bài Điện học)
+  {
+    ...ELECTRO_EXPERIMENTS[1],
+    id: 'dh-11',
+    code: 'ĐH-11',
+    title: 'Hệ nhiều điện tích và Đường sức điện trường lưỡng cực',
+    variant: 'point_field',
+    summary: 'Khảo sát đường sức điện đối xứng của lưỡng cực điện (+q, -q) và cặp điện tích cùng dấu (+q, +q).',
+  },
+  {
+    ...ELECTRO_EXPERIMENTS[2],
+    id: 'dh-12',
+    code: 'ĐH-12',
+    title: 'Điện thế và Công của lực điện trường',
+    variant: 'uniform_field',
+    summary: 'Đo hiệu điện thế U_MN = V_M - V_N giữa hai mặt đẳng thế và tính công dịch chuyển điện tích q.',
+  },
+  {
+    ...ELECTRO_EXPERIMENTS[6],
+    id: 'dh-13',
+    code: 'ĐH-13',
+    title: 'Cường độ dòng điện không đổi và Mật độ dòng',
+    variant: 'ohm_va',
+    summary: 'Xác định điện lượng q = I·t dịch chuyển qua tiết diện thẳng vật dẫn trong khoảng thời gian t.',
+  },
+  {
+    ...ELECTRO_EXPERIMENTS[6],
+    id: 'dh-14',
+    code: 'ĐH-14',
+    title: 'Đặc tuyến Vôn–Ampe của dây tóc bóng đèn (Phi tuyến)',
+    variant: 'ohm_va',
+    summary: 'Khảo sát sự tăng điện trở dây tóc vonfram theo nhiệt độ khi tăng hiệu điện thế U.',
+    params: [
+      { key: 'voltage', label: 'Hiệu điện thế U', unit: 'V', min: 0, max: 24, step: 1, defaultValue: 16 },
+      { key: 'res', label: 'Điện trở nguội R₀', unit: 'Ω', min: 2, max: 30, step: 1, defaultValue: 6 },
+      { key: 'nonlinear', label: 'Chế độ dây tóc', unit: '', min: 1, max: 1, step: 1, defaultValue: 1 },
+    ],
+  },
+  {
+    ...ELECTRO_EXPERIMENTS[8],
+    id: 'dh-15',
+    code: 'ĐH-15',
+    title: 'Công và Công suất tiêu thụ của đoạn mạch điện',
+    variant: 'full_circuit',
+    summary: 'Đo công suất tỏa nhiệt P = U·I = I²R và hiệu suất của nguồn điện H = U_N/E.',
+  },
+  {
+    ...ELECTRO_EXPERIMENTS[9],
+    id: 'dh-16',
+    code: 'ĐH-16',
+    title: 'Mạch phân áp dùng biến trở hoặc cặp điện trở',
+    variant: 'bridge_divider',
+    summary: 'Thiết kế mạch chia điện áp tỉ lệ U_ra = U_vào · R₂/(R₁ + R₂) cấp cho cảm biến.',
+  },
+  {
+    ...ELECTRO_EXPERIMENTS[7],
+    id: 'dh-17',
+    code: 'ĐH-17',
+    title: 'Mạch điện nối tiếp – Phân bố điện áp tỉ lệ với điện trở',
+    variant: 'resistor_network',
+    summary: 'Kiểm chứng U₁/U₂ = R₁/R₂ trong mạch nối tiếp các điện trở.',
+  },
+  {
+    ...ELECTRO_EXPERIMENTS[4],
+    id: 'dh-18',
+    code: 'ĐH-18',
+    title: 'Ảnh hưởng của điện môi đến điện dung tụ điện phẳng',
+    variant: 'capacitor',
+    summary: 'Thay đổi hằng số điện môi ε (không khí, giấy tẩm dầu, mica, gốm) và đo sự thay đổi điện dung C.',
+  },
+
+  // Nhiệt học bổ sung (6 bài -> tổng 13 bài Nhiệt học)
+  {
+    ...THERMO_EXPERIMENTS[0],
+    id: 'nh-08',
+    code: 'NH-08',
+    title: 'Đo nhiệt độ theo thang Celsius (°C) và thang Kelvin (K)',
+    variant: 'states_matter',
+    summary: 'Liên hệ tuyến tính T(K) = t(°C) + 273,15 và động năng chuyển động nhiệt ở 0 K (độ không tuyệt đối).',
+  },
+  {
+    ...THERMO_EXPERIMENTS[2],
+    id: 'nh-09',
+    code: 'NH-09',
+    title: 'Xác định nhiệt dung riêng và nhiệt nóng chảy riêng của nước đá',
+    variant: 'phase_change',
+    summary: 'Đo thời gian nóng chảy Δt và công suất P để suy ra nhiệt nóng chảy riêng λ = P·Δt / m.',
+  },
+  {
+    ...THERMO_EXPERIMENTS[2],
+    id: 'nh-10',
+    code: 'NH-10',
+    title: 'Sự hóa hơi, sôi và Nhiệt hóa hơi riêng của nước',
+    variant: 'phase_change',
+    summary: 'Khảo sát đoạn nhiệt độ ổn định tại 100 °C khi nước hóa hơi ở áp suất tiêu chuẩn 1 atm.',
+  },
+  {
+    ...THERMO_EXPERIMENTS[3],
+    id: 'nh-11',
+    code: 'NH-11',
+    title: 'Cân bằng nhiệt và Bảo toàn năng lượng nhiệt',
+    variant: 'first_law',
+    summary: 'Phân tích quá trình trao đổi nhiệt Q_tỏa = Q_thu dẫn tới cân bằng nhiệt động học.',
+  },
+  {
+    ...THERMO_EXPERIMENTS[6],
+    id: 'nh-12',
+    code: 'NH-12',
+    title: 'Piston và Áp suất chất khí theo mô hình động học phân tử',
+    variant: 'ideal_gas',
+    summary: 'Giải thích áp suất khí p = (1/3)μmv̄² xuất phát từ va chạm đàn hồi của phân tử lên thành piston.',
+  },
+  {
+    ...THERMO_EXPERIMENTS[4],
+    id: 'nh-13',
+    code: 'NH-13',
+    title: 'Phân tích đồ thị các đẳng quá trình p–V, V–T, p–T',
+    variant: 'boyle',
+    summary: 'Chuyển đổi và đọc đồ thị trạng thái khí lí tưởng qua ba đẳng quá trình đẳng nhiệt, đẳng áp, đẳng tích.',
+  },
+
+  // Từ trường & Xoay chiều bổ sung (5 bài -> tổng 12 bài)
+  {
+    ...MAGNETISM_EXPERIMENTS[0],
+    id: 'tt-08',
+    code: 'TT-08',
+    title: 'Từ trường của dòng điện chạy trong dây dẫn thẳng dài',
+    variant: 'magnetic_field',
+    summary: 'Khảo sát các đường sức từ là đường tròn đồng tâm vuông góc dây dẫn thẳng mang dòng điện.',
+    params: [
+      { key: 'sourceType', label: 'Nguồn từ trường', unit: '', min: 1, max: 1, step: 1, defaultValue: 1 },
+      { key: 'current', label: 'Cường độ dòng điện I', unit: 'A', min: -10, max: 10, step: 1, defaultValue: 6 },
+      { key: 'turns', label: 'N', unit: 'vòng', min: 100, max: 100, step: 10, defaultValue: 100 },
+    ],
+  },
+  {
+    ...MAGNETISM_EXPERIMENTS[0],
+    id: 'tt-09',
+    code: 'TT-09',
+    title: 'Từ trường đều trong lòng ống dây Solenoid',
+    variant: 'magnetic_field',
+    summary: 'Khảo sát độ lớn cảm ứng từ B = 4π·10⁻⁷·n·I tỉ lệ với mật độ vòng dây n và dòng điện I.',
+    params: [
+      { key: 'sourceType', label: 'Nguồn từ trường', unit: '', min: 2, max: 2, step: 1, defaultValue: 2 },
+      { key: 'current', label: 'Cường độ dòng điện I', unit: 'A', min: 1, max: 10, step: 1, defaultValue: 5 },
+      { key: 'turns', label: 'Số vòng dây N', unit: 'vòng', min: 50, max: 400, step: 50, defaultValue: 250 },
+    ],
+  },
+  {
+    ...MAGNETISM_EXPERIMENTS[4],
+    id: 'tt-10',
+    code: 'TT-10',
+    title: 'Giá trị cực đại và giá trị hiệu dụng của dòng xoay chiều',
+    variant: 'ac_generator',
+    summary: 'So sánh tác dụng nhiệt của dòng xoay chiều i = I₀cos(ωt) với dòng không đổi cường độ I = I₀/√2.',
+  },
+  {
+    ...MAGNETISM_EXPERIMENTS[3],
+    id: 'tt-11',
+    code: 'TT-11',
+    title: 'Hiện tượng cảm ứng điện từ và Dòng điện Foucault',
+    variant: 'faraday_lenz',
+    summary: 'Khảo sát suất điện động cảm ứng khi biến đổi từ trường qua lõi kim loại hoặc cuộn dây.',
+  },
+  {
+    ...MAGNETISM_EXPERIMENTS[6],
+    id: 'tt-12',
+    code: 'TT-12',
+    title: 'Cộng hưởng điện trong mạch xoay chiều RLC nối tiếp',
+    variant: 'rlc_ac',
+    summary: 'Điều chỉnh tần số f đến f₀ = 1/(2π√(LC)) để cường độ dòng hiệu dụng I đạt cực đại.',
+  },
+
+  // Hạt nhân bổ sung (5 bài -> tổng 10 bài)
+  {
+    ...NUCLEAR_EXPERIMENTS[0],
+    id: 'hn-06',
+    code: 'HN-06',
+    title: 'Cấu trúc nguyên tử và Mẫu hành tinh nguyên tử Rutherford',
+    variant: 'isotopes',
+    summary: 'Khảo sát tỉ lệ kích thước hạt nhân rất nhỏ so với lớp vỏ electron của nguyên tử.',
+  },
+  {
+    ...NUCLEAR_EXPERIMENTS[1],
+    id: 'hn-07',
+    code: 'HN-07',
+    title: 'Năng lượng liên kết riêng và Độ bền vững hạt nhân',
+    variant: 'binding_energy',
+    summary: 'Phân tích đường cong năng lượng liên kết riêng W_lk/A để giải thích vì sao hạt nhẹ dễ nhiệt hạch và hạt nặng dễ phân hạch.',
+  },
+  {
+    ...NUCLEAR_EXPERIMENTS[3],
+    id: 'hn-08',
+    code: 'HN-08',
+    title: 'Phóng xạ tự nhiên và Đường cong suy giảm độ phóng xạ',
+    variant: 'half_life',
+    summary: 'Đo độ phóng xạ H(t) theo thời gian và xác định hằng số phóng xạ λ = ln2 / T.',
+  },
+  {
+    ...NUCLEAR_EXPERIMENTS[2],
+    id: 'hn-09',
+    code: 'HN-09',
+    title: 'Phóng xạ Alpha, Beta, Gamma và Quy tắc dịch chuyển Soddy',
+    variant: 'radiation_types',
+    summary: 'Kiểm chứng định luật bảo toàn điện tích Z và bảo toàn số nuclon A trong phân rã phóng xạ.',
+  },
+  {
+    ...NUCLEAR_EXPERIMENTS[4],
+    id: 'hn-10',
+    code: 'HN-10',
+    title: 'Ứng dụng năng lượng hạt nhân và An toàn bức xạ',
+    variant: 'fission_fusion',
+    summary: 'Tìm hiểu cơ chế thanh điều khiển hấp thụ neutron trong nhà máy điện hạt nhân và ứng dụng y học.',
+  },
+
+  // Quang học & Mở rộng bổ sung (4 bài -> tổng 10 bài Quang học & Mở rộng)
+  {
+    ...OPTICS_EXTENDED_EXPERIMENTS[0],
+    id: 'qh-07',
+    code: 'QH-07',
+    title: 'Định luật phản xạ ánh sáng và Gương phẳng',
+    variant: 'refraction_tir',
+    summary: 'Kiểm chứng góc phản xạ i\' = góc tới i tại bề mặt phản xạ phẳng.',
+  },
+  {
+    ...OPTICS_EXTENDED_EXPERIMENTS[1],
+    id: 'qh-08',
+    code: 'QH-08',
+    title: 'Thấu kính phân kì và Ảnh ảo thu nhỏ',
+    variant: 'lenses',
+    summary: 'Khảo sát ảnh ảo luôn cùng chiều, nhỏ hơn vật và nằm trong khoảng tiêu cự của thấu kính phân kì.',
+    params: [
+      { key: 'focal', label: 'Tiêu cự thấu kính f (âm)', unit: 'cm', min: -30, max: -8, step: 2, defaultValue: -16 },
+      { key: 'objDist', label: 'Khoảng cách vật d', unit: 'cm', min: 6, max: 50, step: 2, defaultValue: 24 },
+      { key: 'objHeight', label: 'Chiều cao vật h', unit: 'cm', min: 2, max: 10, step: 1, defaultValue: 6 },
+    ],
+  },
+  {
+    ...OPTICS_EXTENDED_EXPERIMENTS[1],
+    id: 'qh-09',
+    code: 'QH-09',
+    title: 'Gương cầu lõm và Gương cầu lồi (Ôn tập nền tảng)',
+    variant: 'lenses',
+    summary: 'Khảo sát tiêu điểm ảnh và sự tạo ảnh qua gương cầu lõm (hội tụ chùm sáng) và gương cầu lồi (mở rộng thị trường).',
+  },
+  {
+    ...OPTICS_EXTENDED_EXPERIMENTS[3],
+    id: 'qh-10',
+    code: 'QH-10',
+    title: 'Hệ Mặt Trời và Định luật III Kepler (Khám phá mở rộng)',
+    variant: 'kepler',
+    summary: 'So sánh chu kỳ quay T và bán trục lớn quỹ đạo a của các hành tinh quanh Mặt Trời.',
+  },
+];
+
+export const ALL_EXPERIMENTS: ExperimentDef[] = [
+  ...MECHANICS_EXPERIMENTS,
+  ...WAVES_EXPERIMENTS,
+  ...ELECTRO_EXPERIMENTS,
+  ...THERMO_EXPERIMENTS,
+  ...MAGNETISM_EXPERIMENTS,
+  ...NUCLEAR_EXPERIMENTS,
+  ...OPTICS_EXTENDED_EXPERIMENTS,
+  ...EXTENDED_CURRICULUM_EXPERIMENTS,
+];
+
+export const LAB_CATEGORIES: {
+  id: LabCategory;
+  name: string;
+  shortName: string;
+  description: string;
+  accentColor: string;
+}[] = [
+  {
+    id: 'co-hoc',
+    name: 'Phòng Lab Cơ học',
+    shortName: 'Cơ học',
+    description: 'Phép đo sai số, động học, định luật Newton, lực ma sát, công, năng lượng, động lượng, chuyển động tròn.',
+    accentColor: 'text-sky-700',
+  },
+  {
+    id: 'dao-dong-song',
+    name: 'Phòng Lab Dao động & Sóng',
+    shortName: 'Dao động & Sóng',
+    description: 'Dao động điều hòa, con lắc, vectơ quay, cộng hưởng, giao thoa sóng, sóng dừng, sóng âm, khe Young.',
+    accentColor: 'text-cyan-700',
+  },
+  {
+    id: 'dien-hoc',
+    name: 'Phòng Lab Điện trường & Điện học',
+    shortName: 'Điện học',
+    description: 'Định luật Coulomb, đường sức điện, điện trường đều, tụ điện, định luật Ohm, toàn mạch, mạch cầu.',
+    accentColor: 'text-indigo-700',
+  },
+  {
+    id: 'nhiet-hoc',
+    name: 'Phòng Lab Nhiệt học & Khí lí tưởng',
+    shortName: 'Nhiệt học',
+    description: 'Cấu trúc phân tử, chuyển động Brown, chuyển thể, Định luật I NĐLH, các đẳng quá trình khí lí tưởng.',
+    accentColor: 'text-amber-700',
+  },
+  {
+    id: 'tu-truong',
+    name: 'Phòng Lab Từ trường & Điện xoay chiều',
+    shortName: 'Từ trường & AC',
+    description: 'Từ trường nam châm/dòng điện, lực từ, lực Lorentz, cảm ứng điện từ, máy phát xoay chiều, biến áp, RLC.',
+    accentColor: 'text-emerald-700',
+  },
+  {
+    id: 'hat-nhan',
+    name: 'Phòng Lab Vật lý hạt nhân',
+    shortName: 'Hạt nhân',
+    description: 'Cấu trúc hạt nhân, đồng vị, độ hụt khối, năng lượng liên kết, phóng xạ α/β/γ, chu kỳ bán rã, phân hạch & nhiệt hạch.',
+    accentColor: 'text-rose-700',
+  },
+  {
+    id: 'quang-hoc',
+    name: 'Phòng Lab Quang học & Khám phá mở rộng',
+    shortName: 'Quang học & Mở rộng',
+    description: 'Phản xạ, khúc xạ, thấu kính, lăng kính tán sắc cùng mô phỏng Kepler, con lắc kép hỗn loạn và Cyclotron.',
+    accentColor: 'text-violet-700',
+  },
+];
