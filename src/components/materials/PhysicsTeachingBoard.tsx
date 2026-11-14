@@ -60,9 +60,10 @@ import {
   TeachingBoardStroke,
   TeachingBoardTool,
 } from '../../types/physics';
-import { escapeHtml, renderLatexToHtml, renderRichContentToHtml } from '../../utils/mathUtils';
+import { escapeHtml, normalizeVectorLatex, renderLatexToHtml, renderRichContentToHtml } from '../../utils/mathUtils';
 import { MathFormula, MathText } from '../common/MathText';
-import { PhysicsMathEditor } from '../common/PhysicsMathEditor';
+import { PhysicsMathEditor, QUICK_PHYSICS_VECTOR_ITEMS } from '../common/PhysicsMathEditor';
+import { SvgPhysicsLabel, drawCanvasPhysicsLabel } from '../common/SvgPhysicsLabel';
 import {
   CircuitDiagramEditor,
   GraphDataEditor,
@@ -92,12 +93,12 @@ const PHYSICS_LIBRARY: {
     items: [
       { kind: 'block', label: 'Vật khối m', defaultLabel: 'm', color: '#0284c7' },
       { kind: 'particle', label: 'Chất điểm', defaultLabel: 'M', color: '#0369a1' },
-      { kind: 'vector-force', label: 'Vectơ lực', defaultLabel: 'F⃗', color: '#dc2626' },
+      { kind: 'vector-force', label: 'Vectơ lực', defaultLabel: '\\vec{F}', color: '#dc2626' },
       { kind: 'spring', label: 'Lò xo', defaultLabel: 'k', color: '#0ea5e9' },
       { kind: 'pendulum', label: 'Con lắc đơn', defaultLabel: 'l, m', color: '#7c3aed' },
       { kind: 'incline', label: 'Mặt phẳng nghiêng', defaultLabel: 'α', color: '#475569' },
       { kind: 'pulley', label: 'Ròng rọc', defaultLabel: 'R', color: '#334155' },
-      { kind: 'car', label: 'Xe chuyển động', defaultLabel: 'v⃗', color: '#0f766e' },
+      { kind: 'car', label: 'Xe chuyển động', defaultLabel: '\\vec{v}', color: '#0f766e' },
     ],
   },
   {
@@ -304,15 +305,15 @@ const RenderPhysicsShapeSvg: React.FC<{
           <circle cx={26} cy={18} r={9} fill="#334155" />
           <line x1={48} y1={-2} x2={76} y2={-2} stroke="#dc2626" strokeWidth={2.5} />
           <polygon points="82,-2 72,-7 72,3" fill="#dc2626" />
-          <text x={0} y={4} textAnchor="middle" fontSize="13" fontWeight="bold" fill="#0f172a">{lbl}</text>
+          <SvgPhysicsLabel label={lbl} x={0} y={5} fontSize={13} color="#0f172a" />
         </svg>
       );
     case 'vector-force':
       return (
-        <svg viewBox="-10 -24 110 48" className="w-full h-full overflow-visible">
-          <line x1={0} y1={0} x2={78} y2={0} stroke={color} strokeWidth={strokeWidth} />
-          <polygon points="88,0 74,-6 74,6" fill={color} />
-          <text x={44} y={-9} textAnchor="middle" fontSize="14" fontWeight="bold" fill={color}>{lbl}</text>
+        <svg viewBox="-10 -28 110 52" className="w-full h-full overflow-visible">
+          <line x1={0} y1={4} x2={78} y2={4} stroke={color} strokeWidth={strokeWidth} />
+          <polygon points="88,4 74,-2 74,10" fill={color} />
+          <SvgPhysicsLabel label={lbl} x={44} y={-8} fontSize={14} color={color} />
         </svg>
       );
     case 'charge-pos':
@@ -813,7 +814,7 @@ export const PhysicsTeachingBoard: React.FC<PhysicsTeachingBoardProps> = ({ ques
         text: { width: 240, height: 52, text: 'Nhập nội dung giảng dạy...', fontSize: 16 },
         line: { width: 140, height: 24 },
         arrow: { width: 150, height: 32 },
-        vector: { width: 140, height: 42, label: 'v⃗' },
+        vector: { width: 140, height: 42, label: '\\vec{v}' },
         rect: { width: 140, height: 90 },
         circle: { width: 100, height: 100 },
         triangle: { width: 120, height: 100 },
@@ -1011,10 +1012,14 @@ export const PhysicsTeachingBoard: React.FC<PhysicsTeachingBoardProps> = ({ ques
         ctx.fillStyle = 'rgba(224,242,254,0.65)';
         ctx.fillRect(-obj.width / 2, -obj.height / 2, obj.width, obj.height);
         ctx.strokeRect(-obj.width / 2, -obj.height / 2, obj.width, obj.height);
-        ctx.fillStyle = isDark ? '#f8fafc' : '#0f172a';
-        ctx.font = 'bold 14px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(obj.label || obj.physicsShape || '', 0, 5);
+        drawCanvasPhysicsLabel(
+          ctx,
+          obj.label || obj.physicsShape || '',
+          0,
+          5,
+          isDark ? '#f8fafc' : '#0f172a',
+          14
+        );
       } else if (obj.kind === 'circle') {
         ctx.beginPath();
         ctx.ellipse(0, 0, obj.width / 2, obj.height / 2, 0, 0, Math.PI * 2);
@@ -1034,9 +1039,7 @@ export const PhysicsTeachingBoard: React.FC<PhysicsTeachingBoardProps> = ({ ques
           ctx.fill();
         }
         if (obj.label) {
-          ctx.font = 'bold 14px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(obj.label, 0, -10);
+          drawCanvasPhysicsLabel(ctx, obj.label, 0, -10, obj.color, 14);
         }
       } else {
         ctx.fillStyle = isDark ? '#1e293b' : '#f8fafc';
@@ -1112,7 +1115,9 @@ export const PhysicsTeachingBoard: React.FC<PhysicsTeachingBoardProps> = ({ ques
                 <div><strong>${escapeHtml(obj.solverSummary.resultText)}</strong></div>
               </div>`;
             } else {
-              inner = `<div style="padding:6px;border:1.5px solid ${escapeHtml(obj.color)};border-radius:6px;font-size:13px;font-weight:600;background:rgba(255,255,255,0.85);color:#0f172a;">${escapeHtml(obj.label || obj.physicsShape || obj.kind)}</div>`;
+              const rawLbl = normalizeVectorLatex(obj.label || obj.physicsShape || obj.kind);
+              const renderedLbl = /\\[a-zA-Z]+/.test(rawLbl) ? renderLatexToHtml(rawLbl, false) : escapeHtml(rawLbl);
+              inner = `<div style="padding:6px;border:1.5px solid ${escapeHtml(obj.color)};border-radius:6px;font-size:13px;font-weight:600;background:rgba(255,255,255,0.85);color:#0f172a;">${renderedLbl}</div>`;
             }
             return `<div style="position:absolute;left:${(obj.x / BOARD_WIDTH) * 100}%;top:${(obj.y / BOARD_HEIGHT) * 100}%;width:${(obj.width / BOARD_WIDTH) * 100}%;transform:rotate(${obj.rotation}deg);">${inner}</div>`;
           })
@@ -1176,83 +1181,97 @@ export const PhysicsTeachingBoard: React.FC<PhysicsTeachingBoardProps> = ({ ques
 
   return (
     <div ref={containerRef} className={`space-y-3 ${isFullscreen ? 'bg-slate-100 p-4 overflow-y-auto' : ''}`}>
-      {/* Header & Lecture Controls */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <Pen className="w-6 h-6 text-sky-600 shrink-0" />
+      {/* Header & Lecture Controls (2 independent rows: Title Block -> Action Bar) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col gap-3">
+        {/* Row 1: Full-width Title, Description & Lecture Name */}
+        <div className="flex flex-col gap-2 min-w-0">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center shrink-0 mt-0.5">
+              <Pen className="w-5 h-5 text-sky-600" />
+            </div>
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold uppercase tracking-wider text-sky-700">
+              <h1 className="text-[22px] sm:text-[24px] font-bold leading-snug text-slate-900">
                 Bảng giảng dạy Vật lý tương tác
-              </div>
-              <input
-                value={lecture.title}
-                onChange={(e) => setLecture((p) => ({ ...p, title: e.target.value }))}
-                aria-label="Tên bài giảng"
-                className="w-full max-w-xl text-lg font-bold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-sky-500 focus:outline-none py-0.5"
-              />
+              </h1>
+              <p className="pls-body text-slate-600 mt-0.5">
+                Viết vẽ, soạn công thức vectơ trực quan (MathLive), chèn đồ thị, mạch điện và thí nghiệm tương tác nhiều trang.
+              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleSaveLectureToLocal}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold hover:bg-sky-700"
-            >
-              <Save className="w-3.5 h-3.5" /> Lưu bài giảng
-            </button>
-            <button
-              type="button"
-              onClick={() => setDrawerTab(drawerTab === 'lectures' ? null : 'lectures')}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
-            >
-              <FolderOpen className="w-3.5 h-3.5" /> Bài giảng đã lưu ({savedLectures.length})
-            </button>
-            <button
-              type="button"
-              onClick={handleExportProjectJson}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
-            >
-              <FileJson className="w-3.5 h-3.5" /> Lưu dự án
-            </button>
-            <button
-              type="button"
-              onClick={() => projectUploadRef.current?.click()}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
-            >
-              <Upload className="w-3.5 h-3.5" /> Mở tệp
-            </button>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <label htmlFor="pls-lecture-title" className="text-xs font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+              Tên bài giảng:
+            </label>
             <input
-              ref={projectUploadRef}
-              type="file"
-              accept=".json,.plsboard.json"
-              onChange={handleImportProjectJson}
-              className="hidden"
+              id="pls-lecture-title"
+              value={lecture.title}
+              onChange={(e) => setLecture((p) => ({ ...p, title: e.target.value }))}
+              aria-label="Tên bài giảng"
+              className="flex-1 min-w-[220px] max-w-2xl text-[15px] font-bold text-slate-900 bg-slate-50 focus:bg-white rounded-lg border border-slate-200 focus:border-sky-500 focus:outline-none px-3 py-1.5"
             />
-            <button
-              type="button"
-              onClick={handleExportPagePng}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
-            >
-              <Download className="w-3.5 h-3.5" /> Xuất PNG
-            </button>
-            <button
-              type="button"
-              onClick={handlePrintMultiPagePdf}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100"
-            >
-              <Printer className="w-3.5 h-3.5" /> Xuất PDF nhiều trang
-            </button>
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-            >
-              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              {isFullscreen ? 'Thu gọn' : 'Toàn màn hình'}
-            </button>
           </div>
+        </div>
+
+        {/* Row 2: Independent Action Bar */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-slate-200">
+          <button
+            type="button"
+            onClick={handleSaveLectureToLocal}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-sky-600 text-white text-[14px] font-semibold hover:bg-sky-700 whitespace-nowrap shrink-0"
+          >
+            <Save className="w-4 h-4 shrink-0" /> Lưu bài giảng
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerTab(drawerTab === 'lectures' ? null : 'lectures')}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-[14px] font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <FolderOpen className="w-4 h-4 shrink-0" /> Bài giảng đã lưu ({savedLectures.length})
+          </button>
+          <button
+            type="button"
+            onClick={handleExportProjectJson}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-[14px] font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <FileJson className="w-4 h-4 shrink-0" /> Lưu dự án
+          </button>
+          <button
+            type="button"
+            onClick={() => projectUploadRef.current?.click()}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-[14px] font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-4 h-4 shrink-0" /> Mở tệp
+          </button>
+          <input
+            ref={projectUploadRef}
+            type="file"
+            accept=".json,.plsboard.json"
+            onChange={handleImportProjectJson}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={handleExportPagePng}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 text-[14px] font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0"
+          >
+            <Download className="w-4 h-4 shrink-0" /> Xuất PNG
+          </button>
+          <button
+            type="button"
+            onClick={handlePrintMultiPagePdf}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-900 text-[14px] font-semibold hover:bg-indigo-100 whitespace-nowrap shrink-0"
+          >
+            <Printer className="w-4 h-4 shrink-0" /> Xuất PDF nhiều trang
+          </button>
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-slate-900 text-white text-[14px] font-semibold hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4 shrink-0" /> : <Maximize2 className="w-4 h-4 shrink-0" />}
+            {isFullscreen ? 'Thu gọn' : 'Toàn màn hình'}
+          </button>
         </div>
 
         {/* Multi-Tool Ribbon */}
@@ -1438,12 +1457,25 @@ export const PhysicsTeachingBoard: React.FC<PhysicsTeachingBoardProps> = ({ ques
               {selectedObj.kind !== 'text' &&
                 selectedObj.kind !== 'question' &&
                 selectedObj.kind !== 'experiment-sim' && (
-                  <input
-                    value={selectedObj.label || ''}
-                    onChange={(e) => updateObject(selectedObj.id, { label: e.target.value })}
-                    className="px-2 py-1 rounded border border-slate-300 text-xs w-28 font-semibold"
-                    placeholder="Nhãn..."
-                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      value={selectedObj.label || ''}
+                      onChange={(e) => updateObject(selectedObj.id, { label: e.target.value })}
+                      className="px-2 py-1 rounded border border-slate-300 text-xs w-28 font-semibold"
+                      placeholder="Nhãn..."
+                    />
+                    {QUICK_PHYSICS_VECTOR_ITEMS.slice(0, 7).map((vec) => (
+                      <button
+                        key={vec.id}
+                        type="button"
+                        title={vec.title}
+                        onClick={() => updateObject(selectedObj.id, { label: vec.emptyLatex })}
+                        className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-sky-50 hover:border-sky-300"
+                      >
+                        <MathFormula tex={vec.previewTex} className="!text-[12px]" />
+                      </button>
+                    ))}
+                  </div>
                 )}
               {selectedObj.kind === 'math' && (
                 <button
@@ -1623,15 +1655,13 @@ export const PhysicsTeachingBoard: React.FC<PhysicsTeachingBoardProps> = ({ ques
                     )}
 
                     {(obj.kind === 'line' || obj.kind === 'arrow' || obj.kind === 'vector') && (
-                      <svg viewBox="0 0 160 44" className="w-full h-full overflow-visible">
-                        <line x1={6} y1={22} x2={146} y2={22} stroke={obj.color} strokeWidth={obj.strokeWidth} />
+                      <svg viewBox="0 0 160 48" className="w-full h-full overflow-visible">
+                        <line x1={6} y1={26} x2={146} y2={26} stroke={obj.color} strokeWidth={obj.strokeWidth} />
                         {obj.kind !== 'line' && (
-                          <polygon points="156,22 140,15 140,29" fill={obj.color} />
+                          <polygon points="156,26 140,19 140,33" fill={obj.color} />
                         )}
                         {obj.label && (
-                          <text x={80} y={12} textAnchor="middle" fontSize="14" fontWeight="bold" fill={obj.color}>
-                            {obj.label}
-                          </text>
+                          <SvgPhysicsLabel label={obj.label} x={80} y={14} fontSize={14} color={obj.color} />
                         )}
                       </svg>
                     )}

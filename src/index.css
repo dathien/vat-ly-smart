@@ -21,6 +21,7 @@
     background-color: #f8fafc;
     color: #0f172a;
     line-height: 1.6;
+    overflow-x: hidden;
   }
 }
 
@@ -39,10 +40,12 @@
 
 /* Standardized typography utility classes per Section 8 */
 .pls-page-title {
-  font-size: 24px;
+  font-size: clamp(20px, 2.2vw, 24px);
   line-height: 1.35;
   font-weight: 700;
   color: #0f172a;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .pls-section-title {

@@ -375,17 +375,17 @@ export const ManagementSuite: React.FC<ManagementSuiteProps> = ({
 
     return (
       <div className="space-y-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-              <BarChart2 className="w-5 h-5 text-sky-600" />
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
+              <BarChart2 className="w-5 h-5 text-sky-600 shrink-0" />
               Báo cáo Tổng hợp Giảng dạy & Thực hành
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
               Tổng hợp số liệu lớp học, tỉ lệ hoàn thành thí nghiệm và xuất báo cáo Word / Excel.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2 shrink-0">
             <button
               onClick={() =>
                 exportCSVExcel(

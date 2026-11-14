@@ -423,8 +423,8 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
       <div className="space-y-4">
         {/* Top Action Bar */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+          <div className="flex flex-col gap-3">
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-sky-700">
                 <span>Môn {activeExam.subject || 'Vật lý'} {activeExam.grade}</span>
                 <span>·</span>
@@ -440,11 +440,11 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
               <h1 className="pls-page-title mt-1">{activeExam.title}</h1>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setMode('list')}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 pls-btn font-semibold hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 pls-btn font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="w-4 h-4" /> Quay lại Kho đề
               </button>
@@ -454,14 +454,14 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
                   <button
                     type="button"
                     onClick={() => openEditExam(activeExam)}
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 text-white pls-btn font-semibold hover:bg-sky-700"
+                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-sky-600 text-white pls-btn font-semibold hover:bg-sky-700 whitespace-nowrap shrink-0"
                   >
                     <Edit3 className="w-4 h-4" /> Chỉnh sửa đề
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDuplicateExam(activeExam)}
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-800 pls-btn font-semibold hover:bg-indigo-100"
+                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-800 pls-btn font-semibold hover:bg-indigo-100 whitespace-nowrap shrink-0"
                   >
                     <Copy className="w-4 h-4" /> Nhân bản đề
                   </button>
@@ -471,7 +471,7 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
               <button
                 type="button"
                 onClick={() => setShowViewWordBar((v) => !v)}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 pls-btn font-semibold hover:bg-emerald-100"
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 pls-btn font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" /> Xuất Word (.docx)
               </button>
@@ -479,7 +479,7 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
               <button
                 type="button"
                 onClick={() => printExamA4(activeExam, qs, revealAnswers)}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 pls-btn font-semibold hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 pls-btn font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <Printer className="w-4 h-4" /> In đề / Lưu PDF
               </button>
@@ -995,8 +995,8 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
     return (
       <div className="space-y-4">
         {/* Top Editor Header */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col gap-3">
+          <div className="min-w-0">
             <div className="text-sm font-semibold text-sky-700">
               {creatingVersionFromLocked
                 ? `Tạo phiên bản chỉnh sửa mới từ đề đã khóa: ${sourceExamForEdit?.id}`
@@ -1005,32 +1005,32 @@ export const ExamRepositorySuite: React.FC<ExamRepositorySuiteProps> = ({
             <h1 className="pls-page-title mt-0.5">Trình Chỉnh Sửa Đề Kiểm Tra Toàn Diện</h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-slate-100">
             <button
               type="button"
               onClick={() => setMode('list')}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 pls-btn font-semibold hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 pls-btn font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-4 h-4" /> Quay lại Kho đề
             </button>
             <button
               type="button"
               onClick={() => setShowA4PreviewInEditor((v) => !v)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-800 pls-btn font-semibold hover:bg-indigo-100"
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-800 pls-btn font-semibold hover:bg-indigo-100 whitespace-nowrap shrink-0"
             >
               <Eye className="w-4 h-4" /> {showA4PreviewInEditor ? 'Ẩn xem trước đề' : 'Xem trước đề'}
             </button>
             <button
               type="button"
               onClick={() => handleSaveChanges(true)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-sky-400 bg-sky-50 text-sky-800 pls-btn font-semibold hover:bg-sky-100"
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-sky-400 bg-sky-50 text-sky-800 pls-btn font-semibold hover:bg-sky-100 whitespace-nowrap shrink-0"
             >
               <Copy className="w-4 h-4" /> Lưu thành đề mới
             </button>
             <button
               type="button"
               onClick={() => handleSaveChanges(false)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-5 py-2 rounded-xl bg-sky-600 text-white pls-btn font-semibold hover:bg-sky-700"
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-5 py-2 rounded-xl bg-sky-600 text-white pls-btn font-semibold hover:bg-sky-700 whitespace-nowrap shrink-0"
             >
               <Save className="w-4 h-4" />
               {creatingVersionFromLocked ? 'Lưu phiên bản mới' : 'Lưu thay đổi'}

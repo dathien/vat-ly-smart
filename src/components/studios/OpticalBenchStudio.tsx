@@ -77,17 +77,17 @@ export const OpticalBenchStudio: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-5 py-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Eye className="w-5 h-5 text-violet-600" />
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-white border border-slate-200 rounded-xl px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
+            <Eye className="w-5 h-5 text-violet-600 shrink-0" />
             Băng Quang học & Tạo ảnh qua Thấu kính – Gương
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
             Dựng tự động 3 tia sáng đặc biệt, xác định ảnh thật – ảnh ảo, độ phóng đại k và kiểm tra độ nét trên màn hứng ảnh.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             onClick={() => {
               setObjDistCm(20);
@@ -95,13 +95,13 @@ export const OpticalBenchStudio: React.FC = () => {
               setObjHeightCm(5);
               setScreenDistCm(30);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" /> Đặt lại
           </button>
           <button
             onClick={() => exportSVGFile(svgRef.current, 'bang-quang-hoc.svg')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" /> Xuất SVG
           </button>

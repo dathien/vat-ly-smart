@@ -68,21 +68,21 @@ export const LabHubPage: React.FC<LabHubPageProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-display font-bold text-slate-900">Phòng thí nghiệm Vật lý ảo</h1>
-          <p className="text-sm text-slate-600 mt-1">
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="pls-page-title text-slate-900">Phòng thí nghiệm Vật lý ảo</h1>
+          <p className="pls-body text-slate-600 mt-1">
             {ALL_EXPERIMENTS.length} mô phỏng tương tác trực tiếp thuộc 7 phân khu thí nghiệm theo Chương trình GDPT 2018.
           </p>
         </div>
-        <div className="relative w-full sm:w-80">
+        <div className="relative w-full lg:w-80 shrink-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Tìm thí nghiệm theo tên hoặc mã..."
-            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+            className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
           />
         </div>
       </div>

@@ -312,13 +312,23 @@ export const PhysicsRichEditor: React.FC<PhysicsRichEditorProps> = ({
           </>
         )}
 
-        <button
-          type="button"
-          onClick={() => handleStartNewFormula('\\frac{a}{b}')}
-          className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 min-h-[36px]"
-        >
-          <Sigma className="w-4 h-4" /> Chèn công thức
-        </button>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => handleStartNewFormula('\\vec{F}')}
+            title="Chèn công thức vectơ trực quan"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sky-800 text-sm font-semibold hover:bg-sky-100 min-h-[36px] whitespace-nowrap"
+          >
+            Chèn vectơ
+          </button>
+          <button
+            type="button"
+            onClick={() => handleStartNewFormula('\\frac{a}{b}')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 min-h-[36px] whitespace-nowrap"
+          >
+            <Sigma className="w-4 h-4" /> Chèn công thức
+          </button>
+        </div>
       </div>
 
       {/* Inline Image Inserter (no popup) */}

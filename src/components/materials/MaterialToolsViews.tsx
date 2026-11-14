@@ -174,20 +174,20 @@ export const MaterialToolsViews: React.FC<MaterialToolsProps> = ({ section, ques
 
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
-            {isLabSheet ? <ClipboardList className="w-6 h-6 text-emerald-600" /> : <FileText className="w-6 h-6 text-sky-600" />}
+            {isLabSheet ? <ClipboardList className="w-6 h-6 text-emerald-600 shrink-0" /> : <FileText className="w-6 h-6 text-sky-600 shrink-0" />}
             {isLabSheet ? 'Trình tạo Phiếu thực hành Thí nghiệm' : 'Trình tạo Phiếu học tập theo Chủ đề'}
           </h1>
           <p className="pls-body text-slate-600 mt-1">
             Tạo nhanh phiếu học tập / phiếu báo cáo thực hành gắn với 96 thí nghiệm ảo, soạn thảo công thức trực tiếp và xuất Word OMML.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             onClick={() => printWorksheet(isLabSheet ? `PHIẾU THỰC HÀNH: ${selectedExp.title}` : wsTitle, buildSheetHtml())}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
             <Printer className="w-4 h-4" /> In / Xuất PDF
           </button>
@@ -199,7 +199,7 @@ export const MaterialToolsViews: React.FC<MaterialToolsProps> = ({ section, ques
                 isLabSheet ? `phieu-thuc-hanh-${selectedExp.id}.docx` : `phieu-hoc-tap-${selectedExp.id}.docx`
               )
             }
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 whitespace-nowrap"
           >
             <Download className="w-4 h-4" /> Xuất Word (.docx)
           </button>

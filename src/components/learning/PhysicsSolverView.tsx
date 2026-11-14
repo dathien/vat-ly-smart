@@ -204,8 +204,8 @@ export const PhysicsSolverView: React.FC<PhysicsSolverViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="min-w-0 flex-1">
           <h1 className="pls-page-title text-slate-900 flex items-center gap-2.5">
             <Calculator className="w-6 h-6 text-sky-600 shrink-0" />
             Bộ giải & Phân tích Công thức Vật lý THPT (8 bước chuẩn)
@@ -218,7 +218,7 @@ export const PhysicsSolverView: React.FC<PhysicsSolverViewProps> = ({
         <button
           type="button"
           onClick={() => setSidebarOpen((v) => !v)}
-          className="hidden lg:inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700"
+          className="hidden lg:inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 whitespace-nowrap shrink-0"
         >
           {sidebarOpen ? (
             <>

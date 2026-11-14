@@ -435,38 +435,38 @@ export const ElectricFieldLab: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-5 py-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Zap className="w-5 h-5 text-indigo-600" />
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-white border border-slate-200 rounded-xl px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
+            <Zap className="w-5 h-5 text-indigo-600 shrink-0" />
             Xưởng Điện trường & Đường sức điện
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
             Kéo thả trực tiếp các điện tích điểm hoặc đầu dò cảm biến để đo cường độ điện trường E và điện thế V.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             onClick={() => addCharge(1)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs sm:text-sm font-semibold hover:bg-rose-700 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" /> Thêm +q
           </button>
           <button
             onClick={() => addCharge(-1)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" /> Thêm -q
           </button>
           <button
             onClick={() => applyPreset(PRESETS[0])}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" /> Đặt lại
           </button>
           <button
             onClick={() => exportCanvasPNG(canvasRef.current, 'dien-truong-duong-suc.png')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" /> Xuất PNG
           </button>

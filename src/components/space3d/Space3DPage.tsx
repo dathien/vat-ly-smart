@@ -32,19 +32,19 @@ export const Space3DPage: React.FC<Space3DPageProps> = ({ initialSimId }) => {
   return (
     <div className="space-y-4">
       {/* Header & Model Picker Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
-        <div>
-          <h1 className="text-xl font-display font-bold text-slate-900">Không gian mô phỏng Vật lý 3D</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="pls-page-title text-slate-900">Không gian mô phỏng Vật lý 3D</h1>
+          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             {SIMULATIONS_3D.length} mô hình WebGL tương tác · Kéo chuột để xoay, cuộn để thu phóng, giữ chuột phải để di chuyển góc nhìn.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <select
             value={selectedId}
             onChange={(e) => setSelectedId(e.target.value)}
-            className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 max-w-xs"
+            className="px-3 py-2 text-xs sm:text-sm font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 max-w-full sm:max-w-xs"
           >
             {SIMULATIONS_3D.map((item) => (
               <option key={item.id} value={item.id}>
@@ -54,7 +54,7 @@ export const Space3DPage: React.FC<Space3DPageProps> = ({ initialSimId }) => {
           </select>
           <button
             onClick={() => setSnapSeq((s) => s + 1)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg whitespace-nowrap shrink-0"
           >
             <Camera className="w-3.5 h-3.5" />
             Chụp 3D

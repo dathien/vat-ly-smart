@@ -167,17 +167,17 @@ export const MeasurementLab: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-5 py-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-sky-600" />
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-white border border-slate-200 rounded-xl px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
+            <BarChart3 className="w-5 h-5 text-sky-600 shrink-0" />
             Phòng Đo lường & Xử lý số liệu thực nghiệm
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
             Tính sai số ngẫu nhiên, sai số dụng cụ, sai số tỉ đối theo chuẩn GDPT 2018 và hồi quy tuyến tính y = ax + b.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             onClick={() =>
               exportCSVExcel(
@@ -186,13 +186,13 @@ export const MeasurementLab: React.FC = () => {
                 'so-lieu-thuc-nghiem.csv'
               )
             }
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" /> Xuất Excel (CSV)
           </button>
           <button
             onClick={handleExportWord}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs sm:text-sm font-semibold hover:bg-sky-700 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" /> Xuất Báo cáo Word
           </button>

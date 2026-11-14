@@ -1,7 +1,13 @@
 import katex from 'katex';
 
+export function normalizeVectorLatex(tex: string): string {
+  if (!tex) return '';
+  // Convert legacy Unicode combining arrow X⃗ (U+20D7) into proper LaTeX \vec{X}
+  return tex.replace(/([A-Za-zΑ-Ωα-ω])\u20D7/g, '\\vec{$1}');
+}
+
 export function renderLatexToHtml(tex: string, displayMode = false): string {
-  const clean = (tex || '').trim();
+  const clean = normalizeVectorLatex((tex || '').trim());
   if (!clean) return '';
   try {
     return katex.renderToString(clean, {
@@ -185,22 +191,37 @@ const GREEK_MAP: Record<string, string> = {
 };
 
 function readBraced(str: string, start: number): { content: string; next: number } {
-  if (str[start] !== '{') {
-    return { content: str[start] || '', next: start + 1 };
+  let pos = start;
+  while (pos < str.length && str[pos] === ' ') pos++;
+  if (pos >= str.length) return { content: '', next: str.length };
+
+  if (str[pos] !== '{') {
+    if (str[pos] === '\\') {
+      const m = str.slice(pos).match(/^\\[a-zA-Z]+/);
+      if (m) {
+        const afterCmd = pos + m[0].length;
+        if (str[afterCmd] === '{') {
+          const arg = readBraced(str, afterCmd);
+          return { content: str.slice(pos, arg.next), next: arg.next };
+        }
+        return { content: m[0], next: afterCmd };
+      }
+    }
+    return { content: str[pos] || '', next: pos + 1 };
   }
   let depth = 0;
-  let i = start;
+  let i = pos;
   while (i < str.length) {
     if (str[i] === '{') depth++;
     else if (str[i] === '}') {
       depth--;
       if (depth === 0) {
-        return { content: str.slice(start + 1, i), next: i + 1 };
+        return { content: str.slice(pos + 1, i), next: i + 1 };
       }
     }
     i++;
   }
-  return { content: str.slice(start + 1), next: str.length };
+  return { content: str.slice(pos + 1), next: str.length };
 }
 
 function ommlRun(text: string, plain = false): string {
@@ -209,10 +230,14 @@ function ommlRun(text: string, plain = false): string {
   return `<m:r>${rPr}<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr><m:t xml:space="preserve">${escapeHtml(text)}</m:t></m:r>`;
 }
 
+function ommlAccent(chrEntity: string, innerLatex: string): string {
+  return `<m:acc><m:accPr><m:chr m:val="${chrEntity}"/></m:accPr><m:e>${parseLatexToOmmlNodes(innerLatex)}</m:e></m:acc>`;
+}
+
 export function parseLatexToOmmlNodes(tex: string): string {
   let out = '';
   let i = 0;
-  const s = (tex || '').trim();
+  const s = normalizeVectorLatex((tex || '').trim());
 
   while (i < s.length) {
     const ch = s[i];
@@ -221,6 +246,8 @@ export function parseLatexToOmmlNodes(tex: string): string {
       i++;
       continue;
     }
+
+    let baseToken = '';
 
     if (ch === '\\') {
       if (s[i + 1] === '%' || s[i + 1] === ',' || s[i + 1] === ';') {
@@ -236,12 +263,9 @@ export function parseLatexToOmmlNodes(tex: string): string {
         p = num.next;
         while (s[p] === ' ') p++;
         const den = readBraced(s, p);
-        out += `<m:f><m:num>${parseLatexToOmmlNodes(num.content)}</m:num><m:den>${parseLatexToOmmlNodes(den.content)}</m:den></m:f>`;
+        baseToken = `<m:f><m:num>${parseLatexToOmmlNodes(num.content)}</m:num><m:den>${parseLatexToOmmlNodes(den.content)}</m:den></m:f>`;
         i = den.next;
-        continue;
-      }
-
-      if (s.startsWith('\\sqrt', i)) {
+      } else if (s.startsWith('\\sqrt', i)) {
         let p = i + 5;
         while (s[p] === ' ') p++;
         let deg = '';
@@ -255,90 +279,96 @@ export function parseLatexToOmmlNodes(tex: string): string {
         while (s[p] === ' ') p++;
         const base = readBraced(s, p);
         if (deg) {
-          out += `<m:rad><m:deg>${parseLatexToOmmlNodes(deg)}</m:deg><m:e>${parseLatexToOmmlNodes(base.content)}</m:e></m:rad>`;
+          baseToken = `<m:rad><m:deg>${parseLatexToOmmlNodes(deg)}</m:deg><m:e>${parseLatexToOmmlNodes(base.content)}</m:e></m:rad>`;
         } else {
-          out += `<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>${parseLatexToOmmlNodes(base.content)}</m:e></m:rad>`;
+          baseToken = `<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>${parseLatexToOmmlNodes(base.content)}</m:e></m:rad>`;
         }
         i = base.next;
-        continue;
-      }
-
-      if (s.startsWith('\\vec', i)) {
-        let p = i + 4;
-        while (s[p] === ' ') p++;
-        const inner = readBraced(s, p);
-        out += `<m:acc><m:accPr><m:chr m:val="⃗"/></m:accPr><m:e>${parseLatexToOmmlNodes(inner.content)}</m:e></m:acc>`;
+      } else if (s.startsWith('\\overrightarrow', i)) {
+        const inner = readBraced(s, i + 15);
+        baseToken = ommlAccent('\u20D7', inner.content);
         i = inner.next;
-        continue;
-      }
-
-      if (s.startsWith('\\overline', i)) {
-        let p = i + 9;
-        while (s[p] === ' ') p++;
-        const inner = readBraced(s, p);
-        out += `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>${parseLatexToOmmlNodes(inner.content)}</m:e></m:bar>`;
+      } else if (s.startsWith('\\vec', i)) {
+        const inner = readBraced(s, i + 4);
+        baseToken = ommlAccent('\u20D7', inner.content);
         i = inner.next;
-        continue;
-      }
-
-      if (s.startsWith('\\text', i) || s.startsWith('\\mathrm', i)) {
+      } else if (s.startsWith('\\overline', i)) {
+        const inner = readBraced(s, i + 9);
+        baseToken = `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>${parseLatexToOmmlNodes(inner.content)}</m:e></m:bar>`;
+        i = inner.next;
+      } else if (s.startsWith('\\hat', i)) {
+        const inner = readBraced(s, i + 4);
+        baseToken = ommlAccent('\u0302', inner.content);
+        i = inner.next;
+      } else if (s.startsWith('\\ddot', i)) {
+        const inner = readBraced(s, i + 5);
+        baseToken = ommlAccent('\u0308', inner.content);
+        i = inner.next;
+      } else if (s.startsWith('\\dot', i)) {
+        const inner = readBraced(s, i + 4);
+        baseToken = ommlAccent('\u0307', inner.content);
+        i = inner.next;
+      } else if (s.startsWith('\\text', i) || s.startsWith('\\mathrm', i)) {
         const cmdLen = s.startsWith('\\mathrm', i) ? 7 : 5;
-        let p = i + cmdLen;
-        while (s[p] === ' ') p++;
-        const inner = readBraced(s, p);
-        out += ommlRun(inner.content, true);
+        const inner = readBraced(s, i + cmdLen);
+        baseToken = ommlRun(inner.content, true);
         i = inner.next;
-        continue;
-      }
-
-      if (s.startsWith('\\mathscr', i) || s.startsWith('\\mathcal', i)) {
-        let p = i + 8;
-        while (s[p] === ' ') p++;
-        const inner = readBraced(s, p);
-        out += ommlRun(inner.content === 'E' ? 'ℰ' : inner.content);
+      } else if (s.startsWith('\\mathscr', i) || s.startsWith('\\mathcal', i)) {
+        const inner = readBraced(s, i + 8);
+        baseToken = ommlRun(inner.content === 'E' ? 'ℰ' : inner.content);
         i = inner.next;
-        continue;
-      }
-
-      if (s.startsWith('\\left|', i)) {
+      } else if (s.startsWith('\\left|', i)) {
         const endIdx = s.indexOf('\\right|', i + 6);
         if (endIdx !== -1) {
           const inner = s.slice(i + 6, endIdx);
-          out += `<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr><m:e>${parseLatexToOmmlNodes(inner)}</m:e></m:d>`;
+          baseToken = `<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr><m:e>${parseLatexToOmmlNodes(inner)}</m:e></m:d>`;
           i = endIdx + 7;
-          continue;
         }
       }
 
-      const cmdMatch = s.slice(i).match(/^\\[a-zA-Z]+/);
-      if (cmdMatch) {
-        const cmd = cmdMatch[0];
-        if (GREEK_MAP[cmd]) {
-          out += ommlRun(GREEK_MAP[cmd]);
-        } else if (['\\sin', '\\cos', '\\tan', '\\cot', '\\ln', '\\log', '\\lim'].includes(cmd)) {
-          out += ommlRun(cmd.slice(1) + ' ', true);
-        } else if (cmd === '\\int') {
-          out += ommlRun('∫');
-        } else if (cmd === '\\sum') {
-          out += ommlRun('∑');
-        } else if (cmd === '\\left' || cmd === '\\right') {
-          // delimiter char follows directly
-        } else {
-          out += ommlRun(cmd.slice(1));
+      if (!baseToken) {
+        const cmdMatch = s.slice(i).match(/^\\[a-zA-Z]+/);
+        if (cmdMatch) {
+          const cmd = cmdMatch[0];
+          if (GREEK_MAP[cmd]) {
+            baseToken = ommlRun(GREEK_MAP[cmd]);
+          } else if (['\\sin', '\\cos', '\\tan', '\\cot', '\\ln', '\\log', '\\lim'].includes(cmd)) {
+            baseToken = ommlRun(cmd.slice(1) + ' ', true);
+          } else if (cmd === '\\int') {
+            baseToken = ommlRun('∫');
+          } else if (cmd === '\\sum') {
+            baseToken = ommlRun('∑');
+          } else if (cmd === '\\left' || cmd === '\\right') {
+            i += cmd.length;
+            continue;
+          } else if (cmd === '\\placeholder') {
+            const ph = readBraced(s, i + cmd.length);
+            i = ph.next;
+            continue;
+          } else {
+            baseToken = ommlRun(cmd.slice(1));
+          }
+          i += cmd.length;
         }
-        i += cmd.length;
-        continue;
       }
     }
 
-    let baseToken = '';
-    if (ch === '{') {
-      const grp = readBraced(s, i);
-      baseToken = parseLatexToOmmlNodes(grp.content);
-      i = grp.next;
-    } else {
-      baseToken = ommlRun(ch);
-      i++;
+    if (!baseToken) {
+      if (ch === '{') {
+        const grp = readBraced(s, i);
+        baseToken = parseLatexToOmmlNodes(grp.content);
+        i = grp.next;
+      } else {
+        baseToken = ommlRun(ch);
+        i++;
+      }
+    }
+
+    // Skip whitespace before possible subscript/superscript
+    let look = i;
+    while (look < s.length && s[look] === ' ') look++;
+    if (s[look] === '_' || s[look] === '^') {
+      i = look;
     }
 
     let subPart = '';

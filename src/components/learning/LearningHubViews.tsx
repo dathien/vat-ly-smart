@@ -173,17 +173,17 @@ export const LearningHubViews: React.FC<LearningHubProps> = ({
   if (section === 'encyclopedia') {
     return (
       <div className="space-y-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-          <div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="min-w-0 flex-1">
             <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
-              <BookOpen className="w-6 h-6 text-sky-600" />
+              <BookOpen className="w-6 h-6 text-sky-600 shrink-0" />
               Bách khoa Vật lý THPT (GDPT 2018)
             </h1>
             <p className="pls-body text-slate-600 mt-1">
               Tra cứu nhanh định nghĩa, định luật, biểu thức chuẩn và mở thẳng thí nghiệm kiểm chứng tương ứng.
             </p>
           </div>
-          <div className="relative w-full sm:w-80">
+          <div className="relative w-full lg:w-80 shrink-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               value={encQuery}
@@ -251,22 +251,22 @@ export const LearningHubViews: React.FC<LearningHubProps> = ({
   if (section === 'formulas') {
     return (
       <div className="space-y-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
-              <Sigma className="w-6 h-6 text-indigo-600" />
+              <Sigma className="w-6 h-6 text-indigo-600 shrink-0" />
               Kho Công thức Vật lý THPT (Lớp 10 – 11 – 12)
             </h1>
             <p className="pls-body text-slate-600 mt-1">
               Hệ thống công thức trọng tâm hiển thị bằng LaTeX/KaTeX kèm đơn vị SI, điều kiện áp dụng và nút mở thẳng vào Bộ giải 8 bước.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {(['all', 10, 11, 12] as const).map((g) => (
               <button
                 key={g}
                 onClick={() => setFormulaGrade(g)}
-                className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm font-semibold ${
+                className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm font-semibold whitespace-nowrap ${
                   formulaGrade === g
                     ? 'bg-indigo-600 text-white'
                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -421,19 +421,19 @@ export const LearningHubViews: React.FC<LearningHubProps> = ({
   // section === 'practice'
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h1 className="pls-page-title text-slate-900">Bài tập Luyện tập & Tự kiểm tra</h1>
           <p className="pls-body text-slate-600 mt-1">
             Đa dạng 3 định dạng chuẩn GDPT 2018: Trắc nghiệm nhiều lựa chọn, Đúng/Sai 4 ý và Trả lời ngắn.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {(['all', 10, 11, 12] as const).map((g) => (
             <button
               key={g}
               onClick={() => setPracticeGrade(g)}
-              className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm font-semibold ${
+              className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm font-semibold whitespace-nowrap ${
                 practiceGrade === g
                   ? 'bg-sky-600 text-white'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'

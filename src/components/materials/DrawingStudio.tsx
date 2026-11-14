@@ -1,6 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { Download, Eraser, PenTool, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { exportSVGFile } from '../../utils/exportUtils';
+import { MathFormula } from '../common/MathText';
+import { QUICK_PHYSICS_VECTOR_ITEMS } from '../common/PhysicsMathEditor';
+import { SvgPhysicsLabel } from '../common/SvgPhysicsLabel';
 
 type ShapeKind =
   | 'block'
@@ -31,7 +34,7 @@ const PALETTE_ITEMS: { kind: ShapeKind; label: string; defaultLabel: string; col
   { kind: 'spring', label: 'Lò xo', defaultLabel: 'k', color: '#0ea5e9' },
   { kind: 'pendulum', label: 'Con lắc đơn', defaultLabel: 'l', color: '#7c3aed' },
   { kind: 'pulley', label: 'Ròng rọc', defaultLabel: 'R', color: '#334155' },
-  { kind: 'vector-force', label: 'Vectơ lực F⃗', defaultLabel: 'F⃗', color: '#dc2626' },
+  { kind: 'vector-force', label: 'Vectơ lực', defaultLabel: '\\vec{F}', color: '#dc2626' },
   { kind: 'lens-conv', label: 'Thấu kính hội tụ', defaultLabel: 'O', color: '#0891b2' },
   { kind: 'resistor', label: 'Điện trở R', defaultLabel: 'R', color: '#d97706' },
   { kind: 'source', label: 'Nguồn điện E', defaultLabel: 'E, r', color: '#16a34a' },
@@ -43,7 +46,7 @@ export const DrawingStudio: React.FC = () => {
   const [items, setItems] = useState<DiagramItem[]>([
     { id: 'd-1', kind: 'incline', x: 220, y: 260, color: '#475569', label: 'α = 30°', rotation: 0, scale: 1 },
     { id: 'd-2', kind: 'block', x: 245, y: 190, color: '#0284c7', label: 'm', rotation: -28, scale: 1 },
-    { id: 'd-3', kind: 'vector-force', x: 245, y: 190, color: '#dc2626', label: 'P⃗', rotation: 90, scale: 1 },
+    { id: 'd-3', kind: 'vector-force', x: 245, y: 190, color: '#dc2626', label: '\\vec{P}', rotation: 90, scale: 1 },
   ]);
   const [history, setHistory] = useState<DiagramItem[][]>([]);
   const [selectedId, setSelectedId] = useState<string | null>('d-2');
@@ -163,9 +166,7 @@ export const DrawingStudio: React.FC = () => {
           <>
             <line x1={0} y1={0} x2={76} y2={0} stroke={it.color} strokeWidth={3} />
             <polygon points="84,0 70,-6 70,6" fill={it.color} />
-            <text x={42} y={-10} textAnchor="middle" fontSize="14" fontWeight="bold" fill={it.color}>
-              {it.label}
-            </text>
+            <SvgPhysicsLabel label={it.label} x={42} y={-10} fontSize={14} color={it.color} />
           </>
         )}
         {it.kind === 'lens-conv' && (
@@ -200,9 +201,7 @@ export const DrawingStudio: React.FC = () => {
           </>
         )}
         {it.kind === 'label' && (
-          <text x={0} y={5} textAnchor="middle" fontSize="15" fontWeight="bold" fill={it.color}>
-            {it.label}
-          </text>
+          <SvgPhysicsLabel label={it.label} x={0} y={5} fontSize={15} color={it.color} />
         )}
         {isSel && (
           <rect
@@ -223,17 +222,17 @@ export const DrawingStudio: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <PenTool className="w-5 h-5 text-sky-600" />
+          <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
+            <PenTool className="w-5 h-5 text-sky-600 shrink-0" />
             Xưởng vẽ hình Vật lý cho Đề kiểm tra & Bài giảng
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
+          <p className="pls-body text-slate-600 mt-1">
             Chèn nhanh khối vật, mặt phẳng nghiêng, lò xo, vectơ lực, linh kiện mạch điện; kéo thả, xoay góc và xuất ảnh SVG sắc nét.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
           <button
             onClick={() => {
               if (history.length > 0) {
@@ -241,21 +240,21 @@ export const DrawingStudio: React.FC = () => {
                 setHistory((h) => h.slice(0, -1));
               }
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-[14px] font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
           >
-            <Undo2 className="w-3.5 h-3.5" /> Hoàn tác
+            <Undo2 className="w-4 h-4" /> Hoàn tác
           </button>
           <button
             onClick={() => pushHistory([])}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-[14px] font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
           >
-            <Eraser className="w-3.5 h-3.5" /> Xóa bảng
+            <Eraser className="w-4 h-4" /> Xóa bảng
           </button>
           <button
             onClick={() => exportSVGFile(svgRef.current, 'hinh-ve-vat-ly.svg')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-sky-600 text-white text-[14px] font-semibold hover:bg-sky-700 whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5" /> Xuất SVG
+            <Download className="w-4 h-4" /> Xuất SVG
           </button>
         </div>
       </div>
@@ -303,8 +302,8 @@ export const DrawingStudio: React.FC = () => {
                   <Trash2 className="w-3.5 h-3.5" /> Xóa
                 </button>
               </div>
-              <div>
-                <label className="block text-xs text-slate-600 mb-1">Nhãn ký hiệu</label>
+              <div className="space-y-2">
+                <label className="block text-xs text-slate-600">Nhãn ký hiệu (chọn nhanh vectơ hoặc nhập tên)</label>
                 <input
                   value={selectedItem.label}
                   onChange={(e) =>
@@ -312,8 +311,25 @@ export const DrawingStudio: React.FC = () => {
                       prev.map((i) => (i.id === selectedItem.id ? { ...i, label: e.target.value } : i))
                     )
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
                 />
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_PHYSICS_VECTOR_ITEMS.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      title={v.title}
+                      onClick={() =>
+                        setItems((prev) =>
+                          prev.map((i) => (i.id === selectedItem.id ? { ...i, label: v.emptyLatex } : i))
+                        )
+                      }
+                      className="px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-sky-50 hover:border-sky-300"
+                    >
+                      <MathFormula tex={v.previewTex} className="!text-[13px]" />
+                    </button>
+                  ))}
+                </div>
               </div>
               <div>
                 <div className="flex justify-between text-xs text-slate-600 mb-1">

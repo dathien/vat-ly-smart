@@ -470,23 +470,23 @@ export const QuestionBankWorkspace: React.FC<QuestionBankWorkspaceProps> = ({
     }
     return (
       <div className="space-y-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <div className="text-[13px] font-semibold text-sky-700">
               Mã ID: {q.id} · Khối {q.grade} · {q.chapter} {q.topic ? `· ${q.topic}` : ''}
             </div>
             <h1 className="pls-page-title mt-1">Chi tiết Câu hỏi Vật lý</h1>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               onClick={() => openEditEditor(q)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 min-h-[44px]"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 min-h-[44px] whitespace-nowrap"
             >
               <Edit3 className="w-4 h-4" /> Chỉnh sửa câu hỏi
             </button>
             <button
               onClick={() => setViewMode('list')}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 min-h-[44px]"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 min-h-[44px] whitespace-nowrap"
             >
               <X className="w-4 h-4" /> Quay lại danh sách
             </button>
@@ -535,8 +535,8 @@ export const QuestionBankWorkspace: React.FC<QuestionBankWorkspaceProps> = ({
     return (
       <div className="space-y-5">
         {/* Header Bar */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <div className="text-[13px] font-semibold text-sky-700">
               {editingId ? `Đang chỉnh sửa câu hỏi ID: ${editingId}` : 'Tạo câu hỏi mới cho Ngân hàng Vật lý'}
             </div>
@@ -544,11 +544,11 @@ export const QuestionBankWorkspace: React.FC<QuestionBankWorkspaceProps> = ({
               {editingId ? 'Trình Chỉnh Sửa Câu Hỏi Chi Tiết' : 'Trình Soạn Thảo Câu Hỏi Mới'}
             </h1>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowPreviewInEditor((v) => !v)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 min-h-[44px]"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 min-h-[44px] whitespace-nowrap"
             >
               <Eye className="w-4 h-4" /> {showPreviewInEditor ? 'Ẩn xem trước' : 'Xem trước'}
             </button>
@@ -559,14 +559,14 @@ export const QuestionBankWorkspace: React.FC<QuestionBankWorkspaceProps> = ({
                 setEditingId(null);
                 setValidationError(null);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 min-h-[44px]"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 min-h-[44px] whitespace-nowrap"
             >
               <X className="w-4 h-4" /> Hủy chỉnh sửa
             </button>
             <button
               type="button"
               onClick={handleSaveDraft}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 min-h-[44px]"
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 min-h-[44px] whitespace-nowrap"
             >
               <Save className="w-4 h-4" /> {editingId ? 'Lưu thay đổi' : 'Lưu câu hỏi'}
             </button>
@@ -1015,8 +1015,8 @@ export const QuestionBankWorkspace: React.FC<QuestionBankWorkspaceProps> = ({
   return (
     <div className="space-y-4">
       {/* 1. Tiêu đề và thống kê ngân hàng */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="space-y-1 min-w-0 flex-1">
           <h1 className="pls-page-title">Ngân hàng Câu hỏi Vật lý THPT</h1>
           <p className="pls-body text-slate-600">
             Tổng cộng <strong className="text-sky-700">{stats.total}</strong> câu hỏi (Lớp 10: {stats.g10} · Lớp 11: {stats.g11} · Lớp 12: {stats.g12}) · Nhiều lựa chọn: {stats.mc} · Đúng/Sai: {stats.tf} · Trả lời ngắn: {stats.sa}.
@@ -1024,7 +1024,7 @@ export const QuestionBankWorkspace: React.FC<QuestionBankWorkspaceProps> = ({
         </div>
         <button
           onClick={openCreateEditor}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 min-h-[44px]"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 min-h-[44px] whitespace-nowrap shrink-0 self-start lg:self-auto"
         >
           <FilePlus2 className="w-4 h-4" /> Thêm câu hỏi mới
         </button>

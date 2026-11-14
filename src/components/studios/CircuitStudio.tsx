@@ -226,14 +226,14 @@ export const CircuitStudio: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
-        <div>
-          <h1 className="text-xl font-display font-bold text-slate-900">Xưởng mạch điện tương tác</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="pls-page-title text-slate-900">Xưởng mạch điện tương tác</h1>
+          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             Chọn linh kiện bên dưới, sau đó bấm lần lượt 2 điểm nút trên lưới để nối mạch. Bộ giải mạch tự động tính dòng điện và điện thế từng nhánh.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {PRESET_CIRCUITS.map((pr, idx) => (
             <button
               key={idx}
@@ -241,7 +241,7 @@ export const CircuitStudio: React.FC = () => {
                 setElements(pr.elements);
                 setFirstNode(null);
               }}
-              className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg"
+              className="px-3 py-1.5 text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg whitespace-nowrap"
             >
               Mẫu {idx + 1}
             </button>
@@ -251,14 +251,14 @@ export const CircuitStudio: React.FC = () => {
               setElements([]);
               setFirstNode(null);
             }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg"
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Xóa hết
           </button>
           <button
             onClick={() => exportSVGFile(svgRef.current, 'mach_dien_vat_ly.svg')}
-            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-sky-600 hover:bg-sky-700 text-white rounded-lg"
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium bg-sky-600 hover:bg-sky-700 text-white rounded-lg whitespace-nowrap"
           >
             <Camera className="w-3.5 h-3.5" />
             Xuất SVG

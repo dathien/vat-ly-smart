@@ -128,17 +128,17 @@ export const AssessmentSuite: React.FC<AssessmentSuiteProps> = ({
 
     return (
       <div className="space-y-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-              <FileSpreadsheet className="w-5 h-5 text-sky-600" />
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-sky-600 shrink-0" />
               {isSpecs ? 'Bảng Đặc tả Đề kiểm tra Vật lý (GDPT 2018)' : 'Ma trận Đề kiểm tra Định kỳ Vật lý'}
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
               Phân bổ số câu theo 4 mức độ nhận thức (Nhận biết – Thông hiểu – Vận dụng – Vận dụng cao) và xuất Word/Excel.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <select
               value={matrixGrade}
               onChange={(e) => setMatrixGrade(Number(e.target.value) as GradeLevel)}
@@ -286,21 +286,21 @@ export const AssessmentSuite: React.FC<AssessmentSuiteProps> = ({
 
     return (
       <div className="space-y-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
-              <Shuffle className="w-6 h-6 text-indigo-600" />
+              <Shuffle className="w-6 h-6 text-indigo-600 shrink-0" />
               Trộn đề Tự động & Xuất Bảng Đáp án
             </h1>
             <p className="pls-body text-slate-600 mt-1">
               Sinh đồng thời 4 mã đề (101, 102, 103, 104) từ đề gốc và xuất file Word cho từng mã đề.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <select
               value={shuffleExamId}
               onChange={(e) => setShuffleExamId(e.target.value)}
-              className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+              className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold max-w-full"
             >
               {exams.map((ex) => (
                 <option key={ex.id} value={ex.id}>
@@ -310,7 +310,7 @@ export const AssessmentSuite: React.FC<AssessmentSuiteProps> = ({
             </select>
             <button
               onClick={generateShuffled}
-              className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700"
+              className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 whitespace-nowrap"
             >
               <Shuffle className="w-4 h-4" /> Trộn 4 mã đề
             </button>
@@ -399,10 +399,10 @@ export const AssessmentSuite: React.FC<AssessmentSuiteProps> = ({
 
     return (
       <div className="space-y-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <h1 className="pls-page-title text-slate-900 flex items-center gap-2">
-              <ClipboardCheck className="w-6 h-6 text-emerald-600" />
+              <ClipboardCheck className="w-6 h-6 text-emerald-600 shrink-0" />
               Phiếu Trả lời Trắc nghiệm Trực tuyến (Chấm điểm tự động)
             </h1>
             <p className="pls-body text-slate-600 mt-1">
@@ -415,7 +415,7 @@ export const AssessmentSuite: React.FC<AssessmentSuiteProps> = ({
               setActiveExamId(e.target.value);
               setSubmittedScore(null);
             }}
-            className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+            className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold max-w-full lg:max-w-xs shrink-0"
           >
             {exams.map((ex) => (
               <option key={ex.id} value={ex.id}>
@@ -524,9 +524,9 @@ export const AssessmentSuite: React.FC<AssessmentSuiteProps> = ({
   const linkedChild = students.find((s) => s.id === currentUser.linkedStudentId);
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="pls-page-title text-slate-900">
             {currentUser.role === 'parent'
               ? `Kết quả Học tập & Thực hành của con (${linkedChild?.name || 'Học sinh liên kết'})`
               : 'Thống kê Kết quả Học tập & Thực hành'}
@@ -551,7 +551,7 @@ export const AssessmentSuite: React.FC<AssessmentSuiteProps> = ({
               'ket-qua-hoc-tap.csv'
             )
           }
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 self-start lg:self-auto"
         >
           <Download className="w-3.5 h-3.5" /> Xuất Excel
         </button>

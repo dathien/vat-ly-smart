@@ -501,8 +501,8 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h1 className="pls-page-title text-slate-900">
             Trình Soạn Đề Kiểm Tra Vật Lý Theo Quy Trình Chuẩn (11 Bước)
           </h1>
@@ -510,7 +510,7 @@ export const ExamBuilderWizard: React.FC<ExamBuilderWizardProps> = ({ questions,
             Thiết lập cấu trúc theo từng loại đề, kiểm tra đủ câu hỏi thực tế trong Ngân hàng trước khi tạo đề, không trùng lặp và đồng bộ Ma trận – Đặc tả – Đáp án.
           </p>
         </div>
-        <div className="text-sm font-semibold text-sky-800 bg-sky-50 border border-sky-200 px-3.5 py-2 rounded-xl">
+        <div className="text-sm font-semibold text-sky-800 bg-sky-50 border border-sky-200 px-3.5 py-2 rounded-xl whitespace-nowrap shrink-0 self-start lg:self-auto">
           Bước {step}/11: {WIZARD_STEPS[step - 1].title}
         </div>
       </div>
