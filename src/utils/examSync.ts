@@ -1,4 +1,4 @@
-import {
+import type {
   CognitiveLevel,
   ExamConfig,
   ExamMatrixRow,
@@ -7,7 +7,7 @@ import {
   ExamType,
   QuestionFormat,
   QuestionItem,
-} from '../types/physics';
+} from '../types/physics.ts';
 
 export const EXAM_TYPE_LABELS: Record<ExamType, string> = {
   'thuong-xuyen': 'Kiểm tra thường xuyên',

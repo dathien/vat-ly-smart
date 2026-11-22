@@ -18,9 +18,10 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { saveOfflinePractice } from '../../services/offlineDb';
 import { ExperimentDef, SavedLabSnapshot, UserRole } from '../../types/physics';
 import { Physics2DCanvas } from './Physics2DCanvas';
-import { exportCanvasPNG } from '../../utils/exportUtils';
+import { exportCanvasPNG, exportCSVExcel } from '../../utils/exportUtils';
 
 interface ExperimentWorkbenchProps {
   experiment: ExperimentDef;
@@ -171,9 +172,27 @@ export const ExperimentWorkbench: React.FC<ExperimentWorkbenchProps> = ({
       trials,
       conclusion: studentConclusion || experiment.explanation,
     });
+    const numericGrade: 10 | 11 | 12 =
+      experiment.grade === 10 || experiment.grade === 11 || experiment.grade === 12
+        ? experiment.grade
+        : 11;
+    void saveOfflinePractice({
+      sourceType: 'lab-2d',
+      experimentId: experiment.id,
+      experimentCode: experiment.code,
+      experimentTitle: experiment.title,
+      grade: numericGrade,
+      params,
+      observation:
+        `${experiment.primaryMetricLabel}: ${liveMetric.primary} ${experiment.primaryMetricUnit}; ` +
+        `${experiment.secondaryMetricLabel}: ${liveMetric.secondary} ${experiment.secondaryMetricUnit}` +
+        (liveMetric.statusText ? ` (${liveMetric.statusText})` : ''),
+      trials,
+      conclusion: studentConclusion || experiment.explanation,
+    }).catch(() => {});
     if (onMarkCompleted) onMarkCompleted(experiment.id);
-    setSavedFeedback('Đã lưu kết quả thí nghiệm vào hồ sơ học tập.');
-    setTimeout(() => setSavedFeedback(null), 3000);
+    setSavedFeedback('Đã lưu bài thực hành vào IndexedDB cục bộ (sẵn sàng đồng bộ khi có mạng).');
+    setTimeout(() => setSavedFeedback(null), 3500);
   };
 
   const toggleFullscreen = () => {
@@ -563,7 +582,23 @@ export const ExperimentWorkbench: React.FC<ExperimentWorkbenchProps> = ({
         <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-sm font-bold text-slate-900">Bảng số liệu các lần đo</h3>
-            <span className="text-xs font-mono-tabular text-slate-500">{trials.length} mẫu</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono-tabular text-slate-500">{trials.length} mẫu</span>
+              {trials.length > 0 && (
+                <button
+                  onClick={() =>
+                    exportCSVExcel(
+                      ['Lan_do', 'Tham_so', experiment.primaryMetricLabel, 'Ghi_chu'],
+                      trials.map((t) => [t.index, t.x, t.y, t.note]),
+                      `So_lieu_${experiment.code}.csv`
+                    )
+                  }
+                  className="px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-sky-50 text-[11px] font-semibold text-sky-700"
+                >
+                  Xuất CSV
+                </button>
+              )}
+            </div>
           </div>
           <div className="max-h-44 overflow-y-auto border border-slate-100 rounded-lg">
             <table className="w-full text-xs">

@@ -1,7 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { Camera, ChevronDown, ChevronUp, Pause, Play, RotateCcw } from 'lucide-react';
+import React, { Suspense, useMemo, useState } from 'react';
+import { Camera, CheckCircle2, ChevronDown, ChevronUp, Pause, Play, RotateCcw, Save } from 'lucide-react';
 import { SIMULATIONS_3D } from '../../data/simulations3d';
-import { ThreeLabViewport } from './ThreeLabViewport';
+import { saveOfflinePractice } from '../../services/offlineDb';
+
+const ThreeLabViewport = React.lazy(() =>
+  import('./ThreeLabViewport').then((m) => ({ default: m.ThreeLabViewport }))
+);
 
 interface Space3DPageProps {
   initialSimId?: string | null;
@@ -28,6 +32,35 @@ export const Space3DPage: React.FC<Space3DPageProps> = ({ initialSimId }) => {
   const [camReq, setCamReq] = useState<{ pos: [number, number, number]; target: [number, number, number]; seq: number } | null>(null);
   const [snapSeq, setSnapSeq] = useState(0);
   const [webglWarning, setWebglWarning] = useState<string | null>(null);
+  const [practiceNote, setPracticeNote] = useState('');
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  const handleSave3DPractice = async () => {
+    const numericGrade: 10 | 11 | 12 =
+      sim.grade === 10 || sim.grade === 11 || sim.grade === 12 ? sim.grade : 11;
+    const summaryParams = sim.params
+      .map((p) => `${p.label}=${params[p.key] ?? p.defaultValue}${p.unit ? ` ${p.unit}` : ''}`)
+      .join('; ');
+    await saveOfflinePractice({
+      sourceType: 'sim-3d',
+      experimentId: sim.id,
+      experimentCode: `3D-${String(sim.index).padStart(2, '0')}`,
+      experimentTitle: sim.title,
+      grade: numericGrade,
+      params,
+      observation: `Mô hình 3D (${sim.formula}) · Tham số: ${summaryParams}`,
+      trials: [],
+      conclusion: practiceNote.trim() || `Quan sát mô phỏng 3D: ${sim.description}`,
+    });
+    setSavedNotice('Đã lưu tiến trình thực hành 3D vào bộ nhớ ngoại tuyến (IndexedDB).');
+    setTimeout(() => setSavedNotice(null), 3500);
+  };
+
+  const [gradeFilter, setGradeFilter] = useState<'all' | 10 | 11 | 12 | 'Mở rộng'>('all');
+  const filteredSims = useMemo(
+    () => SIMULATIONS_3D.filter((s) => gradeFilter === 'all' || s.grade === gradeFilter),
+    [gradeFilter]
+  );
 
   return (
     <div className="space-y-4">
@@ -36,7 +69,7 @@ export const Space3DPage: React.FC<Space3DPageProps> = ({ initialSimId }) => {
         <div className="min-w-0 flex-1">
           <h1 className="pls-page-title text-slate-900">Không gian mô phỏng Vật lý 3D</h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            {SIMULATIONS_3D.length} mô hình WebGL tương tác · Kéo chuột để xoay, cuộn để thu phóng, giữ chuột phải để di chuyển góc nhìn.
+            {SIMULATIONS_3D.length} mô hình WebGL tương tác · Kéo chuột / bàn di chuột để xoay, cuộn con lăn hoặc hai ngón để thu phóng, giữ chuột phải (hoặc Shift + kéo trên macOS) để di chuyển góc nhìn.
           </p>
         </div>
 
@@ -64,14 +97,22 @@ export const Space3DPage: React.FC<Space3DPageProps> = ({ initialSimId }) => {
 
       {/* Main 3D Viewport with Unobstructed Center & Collapsible Bottom Dock */}
       <div className="relative w-full h-[560px] lg:h-[640px] rounded-2xl overflow-hidden border border-slate-300 bg-slate-950">
-        <ThreeLabViewport
-          sim={sim}
-          params={params}
-          isPlaying={isPlaying}
-          cameraPresetReq={camReq}
-          snapshotReq={snapSeq}
-          onWebGLContextError={setWebglWarning}
-        />
+        <Suspense
+          fallback={
+            <div className="w-full h-full flex items-center justify-center text-sky-200 text-sm font-medium bg-slate-950">
+              Đang khởi tạo bộ dựng mô phỏng 3D WebGL...
+            </div>
+          }
+        >
+          <ThreeLabViewport
+            sim={sim}
+            params={params}
+            isPlaying={isPlaying}
+            cameraPresetReq={camReq}
+            snapshotReq={snapSeq}
+            onWebGLContextError={(msg) => setWebglWarning(msg || null)}
+          />
+        </Suspense>
 
         {/* Top-Left Minimal Spec Header (solid/rgba surface, NO backdrop-blur over WebGL) */}
         <div
@@ -126,9 +167,12 @@ export const Space3DPage: React.FC<Space3DPageProps> = ({ initialSimId }) => {
                   const o: Record<string, number> = {};
                   sim.params.forEach((p) => (o[p.key] = p.defaultValue));
                   setParams(o);
+                  if (sim.cameraPresets[0]) {
+                    setCamReq({ pos: sim.cameraPresets[0].pos, target: sim.cameraPresets[0].target, seq: Date.now() });
+                  }
                 }}
                 className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg"
-                title="Đặt lại mặc định"
+                title="Đặt lại tham số & góc nhìn mặc định"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -172,9 +216,50 @@ export const Space3DPage: React.FC<Space3DPageProps> = ({ initialSimId }) => {
         </div>
       </div>
 
-      {/* Quick 20-Model Grid Selector */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5">
-        {SIMULATIONS_3D.map((item) => (
+      {/* Offline 3D Practice Notes & Save Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
+        <input
+          type="text"
+          value={practiceNote}
+          onChange={(e) => setPracticeNote(e.target.value)}
+          placeholder="Ghi chú quan sát / nhận xét mô phỏng 3D để lưu ngoại tuyến..."
+          className="flex-1 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 text-xs sm:text-sm focus:outline-none focus:border-sky-500"
+        />
+        <button
+          type="button"
+          onClick={() => void handleSave3DPractice()}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+        >
+          <Save className="w-3.5 h-3.5" />
+          Lưu bài thực hành 3D
+        </button>
+        {savedNotice && (
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            {savedNotice}
+          </span>
+        )}
+      </div>
+
+      {/* Filter Pills + Full 3D Model Grid */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(['all', 10, 11, 12, 'Mở rộng'] as const).map((g) => (
+          <button
+            key={String(g)}
+            onClick={() => setGradeFilter(g)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+              gradeFilter === g
+                ? 'bg-sky-600 text-white'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {g === 'all' ? `Tất cả (${SIMULATIONS_3D.length})` : g === 'Mở rộng' ? 'Mở rộng' : `Vật lý ${g}`}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+        {filteredSims.map((item) => (
           <button
             key={item.id}
             onClick={() => setSelectedId(item.id)}

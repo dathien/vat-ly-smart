@@ -142,8 +142,24 @@ export const Physics2DCanvas: React.FC<Physics2DCanvasProps> = ({
       rafId = requestAnimationFrame(drawFrame);
     };
 
-    rafId = requestAnimationFrame(drawFrame);
-    return () => cancelAnimationFrame(rafId);
+    const handleVisibility = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      } else if (!rafId) {
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    if (!document.hidden) {
+      rafId = requestAnimationFrame(drawFrame);
+    }
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      cancelAnimationFrame(rafId);
+    };
   }, [canvasRefOut]);
 
   const handlePointer = (e: React.PointerEvent<HTMLCanvasElement>, downState?: boolean) => {
@@ -158,13 +174,16 @@ export const Physics2DCanvas: React.FC<Physics2DCanvasProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="relative w-full h-[360px] lg:h-[430px] rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+    <div ref={containerRef} className="relative w-full h-[360px] lg:h-[430px] rounded-xl overflow-hidden border border-slate-200 bg-slate-50 select-none">
       <canvas
         ref={canvasRefOut}
-        className="w-full h-full block cursor-crosshair touch-none"
+        className="w-full h-full block cursor-crosshair touch-none select-none"
         onPointerDown={(e) => handlePointer(e, true)}
         onPointerMove={(e) => handlePointer(e)}
         onPointerUp={(e) => handlePointer(e, false)}
+        onPointerCancel={() => {
+          pointerRef.current.down = false;
+        }}
         onPointerLeave={() => {
           pointerRef.current.down = false;
         }}

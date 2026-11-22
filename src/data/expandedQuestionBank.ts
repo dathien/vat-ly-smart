@@ -1,4 +1,4 @@
-import { QuestionItem } from '../types/physics';
+import type { QuestionItem } from '../types/physics.ts';
 
 /**
  * Ngân hàng câu hỏi chuẩn GDPT 2018 (Lớp 10, 11, 12) với đầy đủ:

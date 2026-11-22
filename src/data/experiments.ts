@@ -6,6 +6,7 @@ import {
   NUCLEAR_EXPERIMENTS,
   OPTICS_EXTENDED_EXPERIMENTS,
 } from './experimentsPart3';
+import { CURRICULUM_EXTRA_EXPERIMENTS } from './experimentsPart4';
 
 // Additional distinct, physically calibrated experiments covering every item in Section 7
 // so all 90+ virtual experiments have genuine parameters, formulas, and accurate engines.
@@ -412,6 +413,7 @@ export const ALL_EXPERIMENTS: ExperimentDef[] = [
   ...NUCLEAR_EXPERIMENTS,
   ...OPTICS_EXTENDED_EXPERIMENTS,
   ...EXTENDED_CURRICULUM_EXPERIMENTS,
+  ...CURRICULUM_EXTRA_EXPERIMENTS,
 ];
 
 export const LAB_CATEGORIES: {

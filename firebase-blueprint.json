@@ -1,0 +1,391 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Danh sách UID quản trị viên hệ thống được xác thực qua Document ID (chỉ SUPER_ADMIN đọc/ghi từ console hoặc Admin).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "active", "createdAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Tài khoản người dùng cốt lõi (PII tách biệt chỉ chủ sở hữu hoặc SUPER_ADMIN đọc; tuyệt đối không lưu mật khẩu).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 64 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "TEACHER", "STUDENT"] },
+        "status": { "type": "string", "enum": ["active", "pending_teacher", "locked"] },
+        "authProvider": { "type": "string", "enum": ["google", "password", "linked"] },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "status", "authProvider", "createdAt", "updatedAt"]
+    },
+    "TeacherProfile": {
+      "title": "TeacherProfile",
+      "description": "Hồ sơ giáo viên Vật lý gắn workspace và trạng thái phê duyệt.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "schoolName": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "maxLength": 64 },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Hồ sơ học sinh gắn mã học sinh và giáo viên quản lý.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "maxLength": 32 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "grade": { "type": "number" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "locked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "studentCode", "fullName", "status", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Không gian làm việc đa người thuê (Multi-Tenant) của mỗi giáo viên hoặc nhà trường.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "status", "createdAt", "updatedAt"]
+    },
+    "ClassGroup": {
+      "title": "ClassGroup",
+      "description": "Lớp học Vật lý khối 10, 11, 12 thuộc giáo viên.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "grade": { "type": "number" },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "joinCode": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["active", "locked", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "name", "grade", "joinCode", "status", "createdAt", "updatedAt"]
+    },
+    "ClassMember": {
+      "title": "ClassMember",
+      "description": "Thành viên học sinh thuộc lớp học cụ thể.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "studentCode": { "type": "string", "maxLength": 32 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "locked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "classId", "studentUid", "teacherId", "status", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Yêu cầu tham gia lớp bằng mã lớp của học sinh.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "joinCode": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "classId", "teacherId", "studentUid", "status", "createdAt", "updatedAt"]
+    },
+    "QuestionBank": {
+      "title": "QuestionBank",
+      "description": "Kho ngân hàng câu hỏi theo giáo viên/workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "grade": { "type": "number" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "title", "grade", "isPublic", "createdAt", "updatedAt"]
+    },
+    "QuestionDocument": {
+      "title": "QuestionDocument",
+      "description": "Câu hỏi Vật lý có đáp án (chỉ giáo viên sở hữu hoặc SUPER_ADMIN đọc/ghi).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bankId": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "grade": { "type": "number" },
+        "chapter": { "type": "string", "maxLength": 120 },
+        "questionType": { "type": "string", "enum": ["mc", "tf", "short", "essay"] },
+        "level": { "type": "string", "enum": ["Biet", "Hieu", "VanDung", "VanDungCao"] },
+        "prompt": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "grade", "questionType", "prompt", "createdAt", "updatedAt"]
+    },
+    "ExamDocument": {
+      "title": "ExamDocument",
+      "description": "Đề kiểm tra gốc của giáo viên.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "grade": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "questionCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "ready", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "title", "grade", "durationMinutes", "status", "createdAt", "updatedAt"]
+    },
+    "ExamSetDocument": {
+      "title": "ExamSetDocument",
+      "description": "Bộ đề nhiều mã đề trong một kỳ kiểm tra.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "baseExamId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "variantCodes": { "type": "array", "items": { "type": "string", "maxLength": 16 } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "baseExamId", "title", "variantCodes", "createdAt", "updatedAt"]
+    },
+    "ExamVariantDocument": {
+      "title": "ExamVariantDocument",
+      "description": "Phiên bản mã đề đã loại bỏ đáp án gốc để phát cho học sinh.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "examSetId": { "type": "string", "maxLength": 128 },
+        "examCode": { "type": "string", "maxLength": 24 },
+        "title": { "type": "string", "maxLength": 200 },
+        "grade": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "examCode", "title", "grade", "published", "createdAt", "updatedAt"]
+    },
+    "AnswerKey": {
+      "title": "AnswerKey",
+      "description": "Đáp án và lời giải gốc theo từng mã đề — tuyệt đối không cấp quyền đọc cho học sinh.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "maxLength": 128 },
+        "examCode": { "type": "string", "maxLength": 24 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "keys": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "examId", "examCode", "teacherId", "keys", "createdAt", "updatedAt"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Nhiệm vụ học tập / Bài kiểm tra / Kỳ thi trực tuyến / Thực hành Lab.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "activityType": { "type": "string", "enum": ["practice", "test", "online-exam", "lab-practice"] },
+        "grade": { "type": "number" },
+        "classIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "status": { "type": "string", "enum": ["draft", "scheduled", "published", "closed", "recalled"] },
+        "durationMinutes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "title", "activityType", "grade", "classIds", "status", "createdAt", "updatedAt"]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Phiên làm bài của học sinh với mã đề cố định.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "assignedExamCode": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["in_progress", "submitted", "auto_submitted", "flagged", "graded"] },
+        "violationCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "assignmentId", "studentUid", "teacherId", "assignedExamCode", "status", "createdAt", "updatedAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Bài nộp đáp án của học sinh cho một phiên thi.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attemptId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "answers": { "type": "object" },
+        "status": { "type": "string", "enum": ["draft", "submitted", "locked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "attemptId", "assignmentId", "studentUid", "teacherId", "status", "createdAt", "updatedAt"]
+    },
+    "ResultRecord": {
+      "title": "ResultRecord",
+      "description": "Kết quả chấm điểm chính thức của giáo viên hoặc hệ thống (học sinh chỉ đọc).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attemptId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "finalScore": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "teacherComment": { "type": "string", "maxLength": 1000 },
+        "released": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "attemptId", "studentUid", "teacherId", "finalScore", "maxScore", "released", "createdAt", "updatedAt"]
+    },
+    "LabReport": {
+      "title": "LabReport",
+      "description": "Báo cáo thực hành phòng Lab của học sinh.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "experimentId": { "type": "string", "maxLength": 64 },
+        "hypothesis": { "type": "string", "maxLength": 2000 },
+        "conclusion": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["submitted", "graded"] },
+        "teacherScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentUid", "teacherId", "experimentId", "status", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Thông báo từ giáo viên gửi học sinh hoặc lớp học.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 1500 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "recipientUid", "title", "message", "read", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Nhật ký kiểm toán bảo mật và hành động thi trực tuyến (chỉ ghi mới, không cho sửa/xóa).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "targetTeacherId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 80 },
+        "resourcePath": { "type": "string", "maxLength": 240 },
+        "detail": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "createdAt"]
+    },
+    "SystemSetting": {
+      "title": "SystemSetting",
+      "description": "Cấu hình hệ thống công khai giới hạn hoặc quản trị (chỉ SUPER_ADMIN ghi).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "appVersion": { "type": "string", "maxLength": 32 },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "updatedBy", "maintenanceMode", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": { "schema": "AdminRecord", "description": "Quản trị viên cấp cao (SUPER_ADMIN)" },
+    "/users/{uid}": { "schema": "UserAccount", "description": "Tài khoản người dùng" },
+    "/teacherProfiles/{uid}": { "schema": "TeacherProfile", "description": "Hồ sơ giáo viên" },
+    "/studentProfiles/{uid}": { "schema": "StudentProfile", "description": "Hồ sơ học sinh" },
+    "/workspaces/{workspaceId}": { "schema": "Workspace", "description": "Không gian làm việc giáo viên/trường" },
+    "/classes/{classId}": { "schema": "ClassGroup", "description": "Lớp học Vật lý" },
+    "/classMembers/{memberId}": { "schema": "ClassMember", "description": "Thành viên lớp học" },
+    "/joinRequests/{requestId}": { "schema": "JoinRequest", "description": "Yêu cầu tham gia lớp học" },
+    "/questionBanks/{bankId}": { "schema": "QuestionBank", "description": "Bộ ngân hàng câu hỏi" },
+    "/questions/{questionId}": { "schema": "QuestionDocument", "description": "Câu hỏi chi tiết" },
+    "/exams/{examId}": { "schema": "ExamDocument", "description": "Đề kiểm tra gốc" },
+    "/examSets/{examSetId}": { "schema": "ExamSetDocument", "description": "Bộ nhiều mã đề" },
+    "/examVariants/{variantId}": { "schema": "ExamVariantDocument", "description": "Phiên bản đề thi đã loại đáp án" },
+    "/answerKeys/{keyId}": { "schema": "AnswerKey", "description": "Đáp án riêng tư của giáo viên" },
+    "/assignments/{assignmentId}": { "schema": "Assignment", "description": "Bài giao / Kỳ thi" },
+    "/attempts/{attemptId}": { "schema": "ExamAttempt", "description": "Phiên làm bài của học sinh" },
+    "/submissions/{submissionId}": { "schema": "Submission", "description": "Bài nộp của học sinh" },
+    "/results/{resultId}": { "schema": "ResultRecord", "description": "Điểm và kết quả chính thức" },
+    "/labReports/{reportId}": { "schema": "LabReport", "description": "Báo cáo thực hành phòng Lab" },
+    "/notifications/{notificationId}": { "schema": "NotificationItem", "description": "Thông báo lớp/cá nhân" },
+    "/auditLogs/{logId}": { "schema": "AuditLog", "description": "Nhật ký kiểm toán" },
+    "/systemSettings/{settingId}": { "schema": "SystemSetting", "description": "Cài đặt hệ thống" }
+  }
+}

@@ -103,9 +103,17 @@ export interface Sim3DDef {
 
 export interface CurriculumLesson {
   id: string;
+  lessonNumber?: string;
   title: string;
   knowledgeType: KnowledgeType;
+  isPracticalLab?: boolean;
   objectives: string[];
+  knowledgeSummary?: string[];
+  formulaIds?: string[];
+  practiceQuestionIds?: string[];
+  quizQuestionIds?: string[];
+  labGoal?: string;
+  labDataColumns?: string[];
   experimentIds: string[];
   sim3dIds: string[];
 }
@@ -541,5 +549,19 @@ export type NavSectionId =
   | 'classes'
   | 'students'
   | 'assignments'
+  | 'assign-homework'
+  | 'assign-test'
+  | 'online-exam-admin'
+  | 'assign-lab'
+  | 'monitoring'
+  | 'grading'
+  | 'teacher-overview'
   | 'reports'
+  | 'student-overview'
+  | 'student-tasks'
+  | 'student-exam-room'
+  | 'student-lab-reports'
+  | 'student-notifications'
+  | 'offline-manager'
+  | 'user-guide'
   | 'account';

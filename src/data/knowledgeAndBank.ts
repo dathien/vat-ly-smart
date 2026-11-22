@@ -1,4 +1,4 @@
-import {
+import type {
   AssignmentTask,
   ClassGroup,
   EncyclopediaEntry,
@@ -8,14 +8,14 @@ import {
   QuestionItem,
   StudentRecord,
   UserAccount,
-} from '../types/physics';
+} from '../types/physics.ts';
 import {
   cloneQuestionItem,
   computeDefaultQuestionScores,
   generateSpecsFromQuestions,
   recomputeMatrixFromQuestions,
-} from '../utils/examSync';
-import { EXPANDED_QUESTION_BANK } from './expandedQuestionBank';
+} from '../utils/examSync.ts';
+import { EXPANDED_QUESTION_BANK } from './expandedQuestionBank.ts';
 
 export const DEMO_ACCOUNTS: UserAccount[] = [
   {

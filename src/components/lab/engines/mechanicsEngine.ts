@@ -922,6 +922,160 @@ export function renderMechanicsEngine(ec: EngineContext): EngineFrameOutput {
     };
   }
 
+  if (variant === 'drag_terminal') {
+    const mass = params.mass ?? 2;
+    const kDrag = params.kDrag ?? 0.35;
+    const rhoFluid = params.rhoFluid ?? 1.2;
+    const g = 9.8;
+    const vTerm = Math.sqrt((mass * g) / Math.max(0.05, kDrag * rhoFluid));
+    const vNow = vTerm * Math.tanh((g * time) / Math.max(0.5, vTerm));
+    const Fg = mass * g;
+    const Fc = Math.min(Fg, kDrag * rhoFluid * vNow * vNow);
+    const aNet = (Fg - Fc) / mass;
+
+    const fallSpan = h - 120;
+    const yNorm = ((time * 22) % fallSpan) + 45;
+    const cx = w * 0.5;
+
+    ctx.fillStyle = rhoFluid > 2 ? 'rgba(56, 189, 248, 0.14)' : 'rgba(226, 232, 240, 0.25)';
+    ctx.fillRect(cx - 120, 32, 240, h - 64);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.strokeRect(cx - 120, 32, 240, h - 64);
+
+    ctx.beginPath();
+    ctx.arc(cx, yNorm, 18, 0, Math.PI * 2);
+    ctx.fillStyle = '#0284c7';
+    ctx.fill();
+
+    if (showVectors) {
+      drawArrow(ctx, cx, yNorm, cx, yNorm + 58, '#dc2626', `P=${Fg.toFixed(1)}N`);
+      const fcLen = Math.min(58, (Fc / Math.max(1, Fg)) * 58);
+      if (fcLen > 2) drawArrow(ctx, cx, yNorm, cx, yNorm - fcLen, '#059669', `Fc=${Fc.toFixed(1)}N`);
+    }
+    if (showLabels) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 12px "Be Vietnam Pro", sans-serif';
+      ctx.fillText(`v(t) = ${vNow.toFixed(2)} m/s · v_gh = ${vTerm.toFixed(2)} m/s`, cx - 108, 22);
+    }
+    return {
+      primaryValue: Number(vNow.toFixed(2)),
+      secondaryValue: Number(aNet.toFixed(2)),
+      statusText: Math.abs(aNet) < 0.15 ? 'Đã đạt vận tốc giới hạn' : 'Đang tăng tốc giảm dần',
+      graphPoint: { x: Number(time.toFixed(2)), y: Number(vNow.toFixed(2)) },
+    };
+  }
+
+  if (variant === 'efficiency_machine') {
+    const mass = params.mass ?? 40;
+    const angleDeg = params.angle ?? 30;
+    const mu = params.mu ?? 0.15;
+    const rad = (angleDeg * Math.PI) / 180;
+    const g = 9.8;
+    const Fuseful = mass * g * Math.sin(rad);
+    const Fms = mu * mass * g * Math.cos(rad);
+    const Fpull = Fuseful + Fms;
+    const H = Fpull > 0 ? (Fuseful / Fpull) * 100 : 100;
+
+    const baseX = 95;
+    const baseY = h - 60;
+    const slopeLen = Math.min(340, w * 0.56);
+    const topX = baseX + slopeLen * Math.cos(rad);
+    const topY = baseY - slopeLen * Math.sin(rad);
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.lineTo(topX, baseY);
+    ctx.lineTo(topX, topY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const u = ((time * 0.25) % 0.8) + 0.1;
+    const bx = baseX + u * (topX - baseX);
+    const by = baseY - u * (baseY - topY);
+
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(-rad);
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(-18, -28, 36, 26);
+    if (showVectors) {
+      drawArrow(ctx, 18, -15, 76, -15, '#059669', `F_kéo=${Fpull.toFixed(0)}N`);
+    }
+    ctx.restore();
+
+    if (showLabels) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 12px "Be Vietnam Pro", sans-serif';
+      ctx.fillText(`Hiệu suất mặt phẳng nghiêng: H = ${H.toFixed(1)}% (α = ${angleDeg}°, μ = ${mu})`, 24, 28);
+    }
+    return {
+      primaryValue: Number(H.toFixed(1)),
+      secondaryValue: Number(Fpull.toFixed(1)),
+      graphPoint: { x: angleDeg, y: Number(H.toFixed(1)) },
+    };
+  }
+
+  if (variant === 'fluid_pressure') {
+    const depth = params.depth ?? 2.5;
+    const rho = params.rho ?? 1000;
+    const sRatio = params.areaRatio ?? 5;
+    const f1 = params.force1 ?? 40;
+    const g = 9.8;
+    const pGauge = (rho * g * depth) / 1000; // kPa
+    const f2 = f1 * sRatio;
+
+    const tankX = 70;
+    const tankW = Math.min(200, w * 0.32);
+    const tankY = 55;
+    const tankH = h - 100;
+    const liquidLevel = tankY + 24;
+    const probeY = Math.min(tankY + tankH - 18, liquidLevel + (depth / 10) * (tankH - 45));
+
+    ctx.fillStyle = rho > 1100 ? 'rgba(245, 158, 11, 0.28)' : 'rgba(14, 165, 233, 0.25)';
+    ctx.fillRect(tankX, liquidLevel, tankW, tankY + tankH - liquidLevel);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(tankX, tankY, tankW, tankH);
+
+    // Depth sensor
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(tankX + tankW * 0.5, probeY, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hydraulic press visual on right
+    const px = Math.max(tankX + tankW + 50, w * 0.54);
+    const py = h - 70;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(px, py - 95, 36, 95);
+    ctx.fillRect(px + 36, py - 30, 75, 30);
+    ctx.fillRect(px + 111, py - 115, 72, 115);
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.35)';
+    ctx.fillRect(px + 3, py - 68, 30, 65);
+    ctx.fillRect(px + 33, py - 26, 80, 22);
+    ctx.fillRect(px + 114, py - 88, 66, 84);
+
+    if (showVectors) {
+      drawArrow(ctx, px + 18, py - 115, px + 18, py - 75, '#0284c7', `F₁=${f1}N`);
+      drawArrow(ctx, px + 147, py - 95, px + 147, py - 140, '#059669', `F₂=${f2}N`);
+    }
+    if (showLabels) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 12px "Be Vietnam Pro", sans-serif';
+      ctx.fillText(`Độ sâu h=${depth}m · p_chất lỏng = ${pGauge.toFixed(2)} kPa`, tankX, 38);
+      ctx.fillText(`Máy nén thủy lực (S₂/S₁ = ${sRatio})`, px, 38);
+    }
+    return {
+      primaryValue: Number(pGauge.toFixed(2)),
+      secondaryValue: Number(f2.toFixed(1)),
+      graphPoint: { x: depth, y: Number(pGauge.toFixed(2)) },
+    };
+  }
+
   // Circular Motion & Centripetal Force
   const R = params.radius ?? 2;
   const omega = params.omega ?? 2.5;

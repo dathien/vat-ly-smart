@@ -3,6 +3,7 @@ import {
   Activity,
   Atom,
   BarChart2,
+  Bell,
   BookOpen,
   Box,
   Calculator,
@@ -16,9 +17,13 @@ import {
   FileText,
   FlaskConical,
   GraduationCap,
+  HardDrive,
+  HelpCircle,
   Home,
+  LayoutDashboard,
   Pen,
   PenTool,
+  ShieldAlert,
   ShieldCheck,
   Shuffle,
   Sigma,
@@ -26,116 +31,189 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { NavSectionId, UserRole } from '../../types/physics';
+import { LmsRole } from '../../types/lms';
+import { NavSectionId } from '../../types/physics';
 
 interface SidebarProps {
   activeSection: NavSectionId;
-  role: UserRole;
+  role: LmsRole | 'visitor';
+  unreadNotificationCount?: number;
+  pendingSyncCount?: number;
   onNavigate: (id: NavSectionId) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
 
+type VisibleRole = 'teacher' | 'student' | 'visitor';
+
 interface NavGroup {
   id: string;
   label: string;
-  roles: UserRole[];
+  roles: VisibleRole[];
   items: {
     id: NavSectionId;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
-    roles: UserRole[];
+    roles: VisibleRole[];
+    badge?: number;
   }[];
 }
-
-const NAV_GROUPS: NavGroup[] = [
-  {
-    id: 'discover',
-    label: 'KHÁM PHÁ',
-    roles: ['teacher', 'student', 'parent'],
-    items: [
-      { id: 'home', label: 'Trang chủ', icon: Home, roles: ['teacher', 'student', 'parent'] },
-      { id: 'grade-10', label: 'Vật lý 10', icon: GraduationCap, roles: ['teacher', 'student'] },
-      { id: 'grade-11', label: 'Vật lý 11', icon: GraduationCap, roles: ['teacher', 'student'] },
-      { id: 'grade-12', label: 'Vật lý 12', icon: GraduationCap, roles: ['teacher', 'student'] },
-    ],
-  },
-  {
-    id: 'labs',
-    label: 'PHÒNG LAB',
-    roles: ['teacher', 'student'],
-    items: [
-      { id: 'lab-hub', label: 'Thí nghiệm ảo', icon: FlaskConical, roles: ['teacher', 'student'] },
-      { id: 'space-3d', label: 'Mô phỏng 3D', icon: Box, roles: ['teacher', 'student'] },
-      { id: 'circuit-studio', label: 'Mạch điện', icon: Activity, roles: ['teacher', 'student'] },
-      { id: 'electric-field', label: 'Điện trường', icon: Zap, roles: ['teacher', 'student'] },
-      { id: 'optical-bench', label: 'Quang học', icon: Eye, roles: ['teacher', 'student'] },
-      { id: 'measurement-lab', label: 'Đo số liệu', icon: BarChart2, roles: ['teacher', 'student'] },
-    ],
-  },
-  {
-    id: 'learning',
-    label: 'HỌC TẬP',
-    roles: ['teacher', 'student'],
-    items: [
-      { id: 'encyclopedia', label: 'Bách khoa Vật lý', icon: BookOpen, roles: ['teacher', 'student'] },
-      { id: 'formulas', label: 'Công thức', icon: Sigma, roles: ['teacher', 'student'] },
-      { id: 'solver', label: 'Bộ giải', icon: Calculator, roles: ['teacher', 'student'] },
-      { id: 'unit-converter', label: 'Đổi đơn vị', icon: Compass, roles: ['teacher', 'student'] },
-      { id: 'practice', label: 'Luyện tập', icon: ClipboardCheck, roles: ['teacher', 'student'] },
-    ],
-  },
-  {
-    id: 'materials',
-    label: 'THIẾT KẾ HỌC LIỆU',
-    roles: ['teacher'],
-    items: [
-      { id: 'drawing-studio', label: 'Vẽ hình', icon: PenTool, roles: ['teacher'] },
-      { id: 'formula-editor', label: 'Soạn công thức', icon: Sigma, roles: ['teacher'] },
-      { id: 'whiteboard', label: 'Bảng giảng dạy', icon: Pen, roles: ['teacher'] },
-      { id: 'worksheets', label: 'Phiếu học tập', icon: FileText, roles: ['teacher'] },
-      { id: 'lab-sheets', label: 'Phiếu thực hành', icon: ClipboardList, roles: ['teacher'] },
-    ],
-  },
-  {
-    id: 'assessment',
-    label: 'KIỂM TRA VÀ ĐÁNH GIÁ',
-    roles: ['teacher', 'student', 'parent'],
-    items: [
-      { id: 'question-bank', label: 'Ngân hàng câu hỏi', icon: BookOpen, roles: ['teacher'] },
-      { id: 'exam-matrix', label: 'Ma trận đề', icon: FileSpreadsheet, roles: ['teacher'] },
-      { id: 'exam-specs', label: 'Bảng đặc tả', icon: FileText, roles: ['teacher'] },
-      { id: 'exam-builder', label: 'Soạn đề', icon: PenTool, roles: ['teacher'] },
-      { id: 'exam-repo', label: 'Kho đề', icon: ClipboardList, roles: ['teacher', 'student'] },
-      { id: 'exam-shuffle', label: 'Trộn đề', icon: Shuffle, roles: ['teacher'] },
-      { id: 'answer-sheet', label: 'Phiếu trả lời', icon: ClipboardCheck, roles: ['teacher', 'student'] },
-      { id: 'results', label: 'Kết quả', icon: BarChart2, roles: ['teacher', 'student', 'parent'] },
-    ],
-  },
-  {
-    id: 'management',
-    label: 'QUẢN LÝ',
-    roles: ['teacher', 'student', 'parent'],
-    items: [
-      { id: 'classes', label: 'Lớp học', icon: Users, roles: ['teacher'] },
-      { id: 'students', label: 'Học sinh', icon: Users, roles: ['teacher'] },
-      { id: 'assignments', label: 'Giao nhiệm vụ', icon: ClipboardList, roles: ['teacher', 'student'] },
-      { id: 'reports', label: 'Báo cáo', icon: BarChart2, roles: ['teacher'] },
-      { id: 'account', label: 'Tài khoản', icon: ShieldCheck, roles: ['teacher', 'student', 'parent'] },
-    ],
-  },
-];
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeSection,
   role,
+  unreadNotificationCount = 0,
+  pendingSyncCount = 0,
   onNavigate,
   mobileOpen,
   onCloseMobile,
 }) => {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({
+    materials: false,
+    assessment: false,
+  });
 
-  const visibleGroups = NAV_GROUPS.filter((g) => g.roles.includes(role));
+  const normalizedRole: VisibleRole =
+    role === 'admin' || role === 'teacher'
+      ? 'teacher'
+      : role === 'student'
+      ? 'student'
+      : 'visitor';
+
+  const navGroups: NavGroup[] = [
+    {
+      id: 'discover',
+      label: 'KHÁM PHÁ & CHƯƠNG TRÌNH',
+      roles: ['teacher', 'student', 'visitor'],
+      items: [
+        { id: 'home', label: 'Trang chủ', icon: Home, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'grade-10', label: 'Vật lý 10', icon: GraduationCap, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'grade-11', label: 'Vật lý 11', icon: GraduationCap, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'grade-12', label: 'Vật lý 12', icon: GraduationCap, roles: ['teacher', 'student', 'visitor'] },
+      ],
+    },
+    {
+      id: 'labs',
+      label: 'PHÒNG LAB 2D & 3D',
+      roles: ['teacher', 'student', 'visitor'],
+      items: [
+        { id: 'lab-hub', label: 'Thí nghiệm ảo 2D', icon: FlaskConical, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'space-3d', label: 'Mô phỏng 3D WebGL', icon: Box, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'circuit-studio', label: 'Mạch điện', icon: Activity, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'electric-field', label: 'Điện trường', icon: Zap, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'optical-bench', label: 'Quang học', icon: Eye, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'measurement-lab', label: 'Đo số liệu', icon: BarChart2, roles: ['teacher', 'student', 'visitor'] },
+      ],
+    },
+    {
+      id: 'learning',
+      label: 'HỌC TẬP & TRA CỨU',
+      roles: ['teacher', 'student', 'visitor'],
+      items: [
+        { id: 'encyclopedia', label: 'Bách khoa Vật lý', icon: BookOpen, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'formulas', label: 'Công thức', icon: Sigma, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'solver', label: 'Bộ giải từng bước', icon: Calculator, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'unit-converter', label: 'Đổi đơn vị SI', icon: Compass, roles: ['teacher', 'student', 'visitor'] },
+        { id: 'practice', label: 'Luyện tập', icon: ClipboardCheck, roles: ['teacher', 'student', 'visitor'] },
+      ],
+    },
+    {
+      id: 'student-lms',
+      label: 'GÓC HỌC SINH',
+      roles: ['student'],
+      items: [
+        { id: 'student-overview', label: 'Tổng quan học tập', icon: LayoutDashboard, roles: ['student'] },
+        { id: 'student-tasks', label: 'Bài tập & Kiểm tra', icon: ClipboardList, roles: ['student'] },
+        { id: 'student-exam-room', label: 'Phòng thi trực tuyến', icon: ShieldAlert, roles: ['student'] },
+        { id: 'student-lab-reports', label: 'Báo cáo thực hành', icon: FlaskConical, roles: ['student'] },
+        { id: 'results', label: 'Kết quả & Lời giải', icon: BarChart2, roles: ['student'] },
+        {
+          id: 'student-notifications',
+          label: 'Thông báo từ GV',
+          icon: Bell,
+          roles: ['student'],
+          badge: unreadNotificationCount > 0 ? unreadNotificationCount : undefined,
+        },
+      ],
+    },
+    {
+      id: 'teacher-lms',
+      label: 'QUẢN LÝ LỚP & GIAO BÀI',
+      roles: ['teacher'],
+      items: [
+        { id: 'teacher-overview', label: 'Tổng quan Giáo viên', icon: LayoutDashboard, roles: ['teacher'] },
+        { id: 'classes', label: 'Lớp học & Mã lớp', icon: Users, roles: ['teacher'] },
+        { id: 'students', label: 'Học sinh & Nhập Excel', icon: Users, roles: ['teacher'] },
+        { id: 'assign-homework', label: 'Giao bài luyện tập', icon: ClipboardList, roles: ['teacher'] },
+        { id: 'online-exam-admin', label: 'Tổ chức thi trực tuyến', icon: ShieldAlert, roles: ['teacher'] },
+        { id: 'assign-lab', label: 'Giao thí nghiệm Lab', icon: FlaskConical, roles: ['teacher'] },
+        { id: 'monitoring', label: 'Giám sát phòng thi', icon: Activity, roles: ['teacher'] },
+        { id: 'grading', label: 'Chấm điểm & Rubric', icon: ClipboardCheck, roles: ['teacher'] },
+        { id: 'reports', label: 'Thống kê & Báo cáo', icon: BarChart2, roles: ['teacher'] },
+      ],
+    },
+    {
+      id: 'materials',
+      label: 'THIẾT KẾ HỌC LIỆU',
+      roles: ['teacher'],
+      items: [
+        { id: 'drawing-studio', label: 'Vẽ hình Vật lý', icon: PenTool, roles: ['teacher'] },
+        { id: 'formula-editor', label: 'Soạn công thức', icon: Sigma, roles: ['teacher'] },
+        { id: 'whiteboard', label: 'Bảng giảng dạy', icon: Pen, roles: ['teacher'] },
+        { id: 'worksheets', label: 'Phiếu học tập', icon: FileText, roles: ['teacher'] },
+        { id: 'lab-sheets', label: 'Phiếu thực hành', icon: ClipboardList, roles: ['teacher'] },
+      ],
+    },
+    {
+      id: 'assessment',
+      label: 'KHO ĐỀ & TRỘN ĐỀ 2025',
+      roles: ['teacher'],
+      items: [
+        { id: 'question-bank', label: 'Ngân hàng câu hỏi', icon: BookOpen, roles: ['teacher'] },
+        { id: 'exam-matrix', label: 'Ma trận đề', icon: FileSpreadsheet, roles: ['teacher'] },
+        { id: 'exam-specs', label: 'Bảng đặc tả', icon: FileText, roles: ['teacher'] },
+        { id: 'exam-builder', label: 'Soạn đề kiểm tra', icon: PenTool, roles: ['teacher'] },
+        { id: 'exam-repo', label: 'Kho đề kiểm tra', icon: ClipboardList, roles: ['teacher'] },
+        { id: 'exam-shuffle', label: 'Trộn nhiều mã đề', icon: Shuffle, roles: ['teacher'] },
+        { id: 'answer-sheet', label: 'Phiếu trả lời', icon: ClipboardCheck, roles: ['teacher'] },
+      ],
+    },
+    {
+      id: 'offline-guide-group',
+      label: 'PWA & HƯỚNG DẪN',
+      roles: ['teacher', 'student', 'visitor'],
+      items: [
+        {
+          id: 'offline-manager',
+          label: 'Dữ liệu ngoại tuyến',
+          icon: HardDrive,
+          roles: ['teacher', 'student', 'visitor'],
+          badge: pendingSyncCount > 0 ? pendingSyncCount : undefined,
+        },
+        {
+          id: 'user-guide',
+          label: 'Hướng dẫn sử dụng',
+          icon: HelpCircle,
+          roles: ['teacher', 'student', 'visitor'],
+        },
+      ],
+    },
+    {
+      id: 'account-group',
+      label: 'TÀI KHOẢN',
+      roles: ['teacher', 'student', 'visitor'],
+      items: [
+        {
+          id: 'account',
+          label: normalizedRole === 'visitor' ? 'Đăng nhập / Đăng ký' : 'Tài khoản & Bảo mật',
+          icon: ShieldCheck,
+          roles: ['teacher', 'student', 'visitor'],
+        },
+      ],
+    },
+  ];
+
+  const visibleGroups = navGroups.filter((g) => g.roles.includes(normalizedRole));
 
   const content = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200 w-68 select-none">
@@ -158,7 +236,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="text-xs font-semibold text-sky-700">2026 · GDPT 2018</div>
           </div>
         </button>
-        <button onClick={onCloseMobile} className="lg:hidden min-h-[44px] min-w-[44px] p-2 text-slate-600 hover:text-slate-900 flex items-center justify-center">
+        <button
+          onClick={onCloseMobile}
+          className="lg:hidden min-h-[44px] min-w-[44px] p-2 text-slate-600 hover:text-slate-900 flex items-center justify-center"
+        >
           <X className="w-5 h-5" />
         </button>
       </div>
@@ -166,17 +247,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Navigation Groups */}
       <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
         {visibleGroups.map((group) => {
-          const items = group.items.filter((it) => it.roles.includes(role));
+          const items = group.items.filter((it) => it.roles.includes(normalizedRole));
           if (items.length === 0) return null;
           const isCollapsed = !!collapsed[group.id];
           return (
             <div key={group.id}>
               <button
                 onClick={() => setCollapsed((p) => ({ ...p, [group.id]: !p[group.id] }))}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs font-bold tracking-wider text-slate-500 hover:text-slate-800 uppercase"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 text-[11px] font-bold tracking-wider text-slate-500 hover:text-slate-800 uppercase"
               >
                 <span>{group.label}</span>
-                {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                {isCollapsed ? (
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 shrink-0" />
+                )}
               </button>
               {!isCollapsed && (
                 <div className="mt-1 space-y-1">
@@ -190,14 +275,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onNavigate(item.id);
                           onCloseMobile();
                         }}
-                        className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                        className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
                           active
                             ? 'bg-sky-50 text-sky-800 font-semibold border border-sky-200'
                             : 'text-slate-700 hover:bg-slate-50 hover:text-slate-950'
                         }`}
                       >
-                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-sky-600' : 'text-slate-500'}`} />
-                        <span className="truncate">{item.label}</span>
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${active ? 'text-sky-600' : 'text-slate-500'}`}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.badge !== undefined && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold shrink-0">
+                            {item.badge}
+                          </span>
+                        )}
                       </button>
                     );
                   })}

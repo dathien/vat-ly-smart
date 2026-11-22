@@ -879,6 +879,166 @@ export function renderThermoMagNuclearOpticsEngine(ec: EngineContext): EngineFra
     };
   }
 
+  if (variant === 'rectifier_ac_dc') {
+    const fullWave = (params.bridgeMode ?? 1) === 1;
+    const capSmooth = params.capFactor ?? 0.5;
+    const U0 = params.ampV ?? 12;
+    const plotLeft = 40;
+    const plotW = w - 80;
+    const midY = h * 0.58;
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (let px = 0; px <= plotW; px += 3) {
+      const ang = (px / plotW) * Math.PI * 6 - time * 4;
+      const y = midY - Math.sin(ang) * 75;
+      if (px === 0) ctx.moveTo(plotLeft + px, y);
+      else ctx.lineTo(plotLeft + px, y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    let vSum = 0;
+    let count = 0;
+    let lastV = 0;
+    for (let px = 0; px <= plotW; px += 2) {
+      const ang = (px / plotW) * Math.PI * 6 - time * 4;
+      const raw = Math.sin(ang);
+      const rectV = fullWave ? Math.abs(raw) : Math.max(0, raw);
+      const filtered = rectV + (1 - rectV) * capSmooth * (fullWave ? 0.82 : 0.6);
+      vSum += filtered * U0;
+      count += 1;
+      lastV = filtered * U0;
+      const y = midY - filtered * 75;
+      if (px === 0) ctx.moveTo(plotLeft + px, y);
+      else ctx.lineTo(plotLeft + px, y);
+    }
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '600 12px "Be Vietnam Pro", sans-serif';
+    ctx.fillText(
+      fullWave ? 'Chỉnh lưu cầu 4 Diode (cả chu kì) + Tụ lọc C' : 'Chỉnh lưu 1 Diode (nửa chu kì) + Tụ lọc C',
+      plotLeft,
+      36
+    );
+    const avgV = count > 0 ? vSum / count : 0;
+    return {
+      primaryValue: Number(avgV.toFixed(2)),
+      secondaryValue: Number((U0 * (1 - capSmooth * 0.75)).toFixed(2)),
+      graphPoint: { x: Number(time.toFixed(2)), y: Number(lastV.toFixed(2)) },
+    };
+  }
+
+  if (variant === 'medical_xray') {
+    const kv = params.tubeKV ?? 80;
+    const thickness = params.boneThickness ?? 3;
+    const muTissue = 0.08;
+    const muBone = 0.45 * (80 / kv);
+    const Ibone = 100 * Math.exp(-muBone * thickness);
+    const Itissue = 100 * Math.exp(-muTissue * thickness);
+
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(45, cy - 35, 70, 70);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(115, cy - 12, 16, 24);
+
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.5)';
+    ctx.lineWidth = 2;
+    for (let dy = -48; dy <= 48; dy += 16) {
+      ctx.beginPath();
+      ctx.moveTo(131, cy);
+      ctx.lineTo(w - 70, cy + dy);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = 'rgba(251, 146, 60, 0.32)';
+    ctx.fillRect(cx - 40, cy - 68, 80, 136);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.strokeStyle = '#64748b';
+    ctx.fillRect(cx - 12 - thickness * 3, cy - 28, 24 + thickness * 6, 56);
+    ctx.strokeRect(cx - 12 - thickness * 3, cy - 28, 24 + thickness * 6, 56);
+
+    const filmX = w - 68;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(filmX, cy - 75, 24, 150);
+    ctx.fillStyle = `rgba(248, 250, 252, ${Math.max(0.15, 1 - Ibone / 100)})`;
+    ctx.fillRect(filmX + 4, cy - 26, 16, 52);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '600 12px "Be Vietnam Pro", sans-serif';
+    ctx.fillText(`Ống tia X (${kv} kV) · Độ truyền qua xương: ${Ibone.toFixed(1)}% | Mô mềm: ${Itissue.toFixed(1)}%`, 45, 34);
+    return {
+      primaryValue: Number(Ibone.toFixed(1)),
+      secondaryValue: Number((1240 / kv).toFixed(4)),
+      graphPoint: { x: kv, y: Number(Ibone.toFixed(1)) },
+    };
+  }
+
+  if (variant === 'photoelectric') {
+    const lambdaNm = params.lambdaNm ?? 360;
+    const workEv = params.workFunc ?? 2.2;
+    const uStop = params.uAK ?? 0;
+    const ePhotonEv = 1240 / lambdaNm;
+    const ekMax = Math.max(0, ePhotonEv - workEv);
+    const emits = ePhotonEv >= workEv;
+    const currentMa = emits && uStop > -ekMax ? Number(((ekMax + Math.min(2, uStop)) * 1.4).toFixed(2)) : 0;
+
+    const cx = w * 0.5;
+    const cy = h * 0.54;
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(cx - 140, cy - 65, 280, 130);
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(cx - 115, cy - 45, 14, 90);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(cx + 100, cy - 45, 14, 90);
+
+    const hue = Math.max(210, Math.min(310, 310 - (lambdaNm - 200) * 0.25));
+    ctx.strokeStyle = `hsl(${hue}, 85%, 55%)`;
+    for (let i = 0; i < 4; i++) {
+      const shift = ((time * 90 + i * 40) % 120) - 60;
+      ctx.beginPath();
+      ctx.moveTo(cx - 210 + shift, cy - 85 + i * 16);
+      ctx.lineTo(cx - 120, cy - 25 + i * 16);
+      ctx.stroke();
+    }
+
+    if (emits && uStop > -ekMax) {
+      ctx.fillStyle = '#f59e0b';
+      for (let i = 0; i < 6; i++) {
+        const progress = (time * (0.4 + ekMax * 0.12) + i * 0.17) % 1;
+        const ex = cx - 98 + progress * 195;
+        const ey = cy - 25 + i * 10;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '600 12px "Be Vietnam Pro", sans-serif';
+    ctx.fillText(
+      `λ = ${lambdaNm}nm (ε = ${ePhotonEv.toFixed(2)} eV) | Công thoát A = ${workEv} eV → ${
+        emits ? 'CÓ QUANG ĐIỆN' : 'CHƯA ĐẠT GIỚI HẠN λ₀'
+      }`,
+      36,
+      36
+    );
+    return {
+      primaryValue: Number(ekMax.toFixed(2)),
+      secondaryValue: currentMa,
+      statusText: emits ? `λ ≤ λ₀ (${(1240 / workEv).toFixed(0)} nm): Bật quang electron` : 'Không có quang electron',
+      graphPoint: { x: lambdaNm, y: Number(ekMax.toFixed(2)) },
+    };
+  }
+
   // Cyclotron
   const B = params.bField ?? 1.2;
   const U = params.deeVoltage ?? 35;

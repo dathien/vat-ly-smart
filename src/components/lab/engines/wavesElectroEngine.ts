@@ -800,6 +800,129 @@ export function renderWavesAndElectroEngine(ec: EngineContext): EngineFrameOutpu
     };
   }
 
+  if (variant === 'radio_modulation') {
+    const modeAM = (params.modMode ?? 0) === 0; // 0 = AM, 1 = FM
+    const fc = params.carrierFreq ?? 12;
+    const fm = params.signalFreq ?? 2;
+    const depth = params.modIndex ?? 0.6;
+
+    const plotLeft = 40;
+    const plotW = w - 80;
+    const midY1 = h * 0.28;
+    const midY2 = h * 0.7;
+
+    // Message signal
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let px = 0; px <= plotW; px += 3) {
+      const u = px / plotW;
+      const yVal = Math.sin(2 * Math.PI * fm * u - time * 2);
+      const y = midY1 - yVal * 28;
+      if (px === 0) ctx.moveTo(plotLeft + px, y);
+      else ctx.lineTo(plotLeft + px, y);
+    }
+    ctx.stroke();
+
+    // Modulated carrier
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let sampleVal = 0;
+    for (let px = 0; px <= plotW; px += 2) {
+      const u = px / plotW;
+      const msg = Math.sin(2 * Math.PI * fm * u - time * 2);
+      const wave = modeAM
+        ? (1 + depth * msg) * Math.sin(2 * Math.PI * fc * u - time * 6)
+        : Math.sin(2 * Math.PI * fc * u - time * 6 + depth * 3.5 * msg);
+      if (px === Math.floor(plotW * 0.5)) sampleVal = wave;
+      const y = midY2 - wave * 36;
+      if (px === 0) ctx.moveTo(plotLeft + px, y);
+      else ctx.lineTo(plotLeft + px, y);
+    }
+    ctx.stroke();
+
+    if (showLabels) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 12px "Be Vietnam Pro", sans-serif';
+      ctx.fillText(`Tín hiệu âm tần gốc (f_m = ${fm} Hz)`, plotLeft, midY1 - 38);
+      ctx.fillText(
+        modeAM
+          ? `Sóng mang biến điệu biên độ AM (m = ${depth})`
+          : `Sóng mang biến điệu tần số FM (β = ${(depth * 3.5).toFixed(1)})`,
+        plotLeft,
+        midY2 - 58
+      );
+    }
+
+    return {
+      primaryValue: Number((modeAM ? depth * 100 : depth * 3.5 * fm).toFixed(1)),
+      secondaryValue: fc,
+      graphPoint: { x: Number(time.toFixed(2)), y: Number(sampleVal.toFixed(2)) },
+    };
+  }
+
+  if (variant === 'sensor_opamp') {
+    const tempC = params.tempC ?? 32;
+    const vRef = params.vRef ?? 2.5;
+    const gain = params.gain ?? 10;
+    // NTC thermistor: R decreases when temperature increases
+    const rNtc = 10 * Math.exp(-0.04 * (tempC - 25));
+    const vIn = (5 * 10) / (10 + rNtc);
+    const vOut = Math.max(0, Math.min(12, (vIn - vRef) * gain + 6));
+    const relayOn = vIn > vRef;
+
+    const cx = w * 0.5;
+    // Op-Amp Triangle
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2.5;
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(cx - 55, cy - 55);
+    ctx.lineTo(cx - 55, cy + 55);
+    ctx.lineTo(cx + 55, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 14px "JetBrains Mono", monospace';
+    ctx.fillText('+', cx - 44, cy - 20);
+    ctx.fillText('−', cx - 44, cy + 28);
+
+    // Wires & Output LED
+    ctx.strokeStyle = '#0284c7';
+    ctx.beginPath();
+    ctx.moveTo(cx - 150, cy - 25);
+    ctx.lineTo(cx - 55, cy - 25);
+    ctx.moveTo(cx - 150, cy + 25);
+    ctx.lineTo(cx - 55, cy + 25);
+    ctx.moveTo(cx + 55, cy);
+    ctx.lineTo(cx + 150, cy);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx + 170, cy, 20, 0, Math.PI * 2);
+    ctx.fillStyle = relayOn ? '#ef4444' : '#cbd5e1';
+    ctx.fill();
+    ctx.stroke();
+
+    if (showLabels) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 12px "Be Vietnam Pro", sans-serif';
+      ctx.fillText(`Cảm biến NTC: T=${tempC}°C → R=${rNtc.toFixed(2)}kΩ`, cx - 220, cy - 40);
+      ctx.fillText(`U_+ = ${vIn.toFixed(2)}V | U_ngưỡng = ${vRef.toFixed(2)}V`, cx - 220, cy + 50);
+      ctx.fillText(relayOn ? 'CẢNH BÁO BẬT' : 'Trạng thái bình thường', cx + 115, cy - 32);
+    }
+
+    return {
+      primaryValue: Number(vIn.toFixed(2)),
+      secondaryValue: Number(vOut.toFixed(2)),
+      statusText: relayOn ? 'Ngõ ra kích hoạt (U_+ > U_ref)' : 'Ngõ ra tắt',
+      graphPoint: { x: tempC, y: Number(vIn.toFixed(2)) },
+    };
+  }
+
   // resistor_network
   const topo = params.topology ?? 2;
   const r1 = params.r1 ?? 6;

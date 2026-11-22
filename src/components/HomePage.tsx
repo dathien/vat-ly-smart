@@ -13,19 +13,21 @@ import {
   FlaskConical,
   GraduationCap,
   Search,
-  ShieldCheck,
   Sigma,
   Zap,
 } from 'lucide-react';
 import { ALL_EXPERIMENTS, LAB_CATEGORIES } from '../data/experiments';
 import { FORMULAS_DATA, QUESTION_BANK_DATA } from '../data/knowledgeAndBank';
 import { SIMULATIONS_3D } from '../data/simulations3d';
-import { NavSectionId, UserAccount } from '../types/physics';
+import { AuthUserProfile } from '../types/lms';
+import { NavSectionId } from '../types/physics';
+import { AuthPortals } from './auth/AuthPortals';
 
 interface HomePageProps {
-  currentUser: UserAccount;
-  accounts: UserAccount[];
-  onSwitchAccount: (acc: UserAccount) => void;
+  authUser: AuthUserProfile | null;
+  mustChangePassword?: boolean;
+  onAuthenticated: (user: AuthUserProfile, mustChangePassword?: boolean) => void;
+  onLoggedOut: () => void;
   onNavigate: (sec: NavSectionId) => void;
   onOpenExperiment: (expId: string) => void;
   onOpenSim3D: (simId: string) => void;
@@ -56,9 +58,10 @@ const SLIDES = [
 ];
 
 export const HomePage: React.FC<HomePageProps> = ({
-  currentUser,
-  accounts,
-  onSwitchAccount,
+  authUser,
+  mustChangePassword,
+  onAuthenticated,
+  onLoggedOut,
   onNavigate,
   onOpenExperiment,
   onOpenSim3D,
@@ -69,7 +72,6 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const activeSlide = SLIDES[slideIdx];
 
-  // Real interactive animated mini-simulation preview inside showcase slider
   useEffect(() => {
     const canvas = miniCanvasRef.current;
     if (!canvas) return;
@@ -86,7 +88,6 @@ export const HomePage: React.FC<HomePageProps> = ({
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle grid
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
       ctx.lineWidth = 1;
       for (let x = 0; x < w; x += 28) {
@@ -111,7 +112,6 @@ export const HomePage: React.FC<HomePageProps> = ({
         ctx.lineTo(w - 20, groundY);
         ctx.stroke();
 
-        // Draw parabolic arc
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
@@ -205,53 +205,71 @@ export const HomePage: React.FC<HomePageProps> = ({
       <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         <div className="lg:col-span-7 space-y-4">
           <div className="text-xs font-bold tracking-wider uppercase text-sky-700">
-            Hệ sinh thái Vật lý THPT · Chương trình GDPT 2018
+            Hệ sinh thái Vật lý THPT · Chương trình GDPT 2018 · Kết nối tri thức
           </div>
           <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
             PHYSICS LAB SMART 2026
             <span className="block text-lg sm:text-xl font-semibold text-sky-700 mt-1">
-              Phòng thí nghiệm Vật lý thông minh
+              Phòng thí nghiệm Vật lý thông minh & Hệ thống Quản lý Học tập
             </span>
           </h1>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl">
-            <strong>Khám phá hiện tượng – Thực hành thí nghiệm – Kiến tạo tri thức.</strong> Trực quan hóa toàn bộ kiến thức Vật lý lớp 10, 11, 12 thông qua thí nghiệm tương tác, mô hình 3D WebGL, đồ thị đồng bộ thời gian thực và công cụ giảng dạy cho giáo viên.
+            <strong>Khám phá hiện tượng – Thực hành thí nghiệm – Kiến tạo tri thức.</strong> Trực quan hóa toàn bộ kiến thức Vật lý lớp 10, 11, 12 qua thí nghiệm ảo 2D, mô phỏng 3D WebGL, soạn & trộn nhiều mã đề 2025, giao bài, thi trực tuyến chống gian lận và chấm báo cáo thực hành.
           </p>
 
           {/* Smart Search Bar */}
-          {currentUser.role !== 'parent' && (
-            <div className="relative max-w-xl">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm thí nghiệm, hiện tượng, công thức (VD: Khe Young, Ném xiên, Phóng xạ)..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm focus:outline-none focus:border-sky-500"
-              />
-              {matchingExperiments.length > 0 && (
-                <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg p-2 z-20 space-y-1">
-                  {matchingExperiments.map((ex) => (
-                    <button
-                      key={ex.id}
-                      onClick={() => {
-                        onOpenExperiment(ex.id);
-                        setSearchQuery('');
-                      }}
-                      className="w-full text-left px-3 py-2 rounded-lg hover:bg-sky-50 text-xs flex items-center justify-between"
-                    >
-                      <span>
-                        <strong className="font-mono text-sky-700 mr-1.5">[{ex.code}]</strong>
-                        {ex.title}
-                      </span>
-                      <span className="text-slate-400">Lớp {ex.grade}</span>
-                    </button>
-                  ))}
-                </div>
+          <div className="relative max-w-xl">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm thí nghiệm, hiện tượng, công thức (VD: Khe Young, Ném xiên, Phóng xạ)..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm focus:outline-none focus:border-sky-500"
+            />
+            {matchingExperiments.length > 0 && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg p-2 z-20 space-y-1">
+                {matchingExperiments.map((ex) => (
+                  <button
+                    key={ex.id}
+                    onClick={() => {
+                      onOpenExperiment(ex.id);
+                      setSearchQuery('');
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-sky-50 text-xs flex items-center justify-between"
+                  >
+                    <span>
+                      <strong className="font-mono text-sky-700 mr-1.5">[{ex.code}]</strong>
+                      {ex.title}
+                    </span>
+                    <span className="text-slate-400">Lớp {ex.grade}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {authUser && (
+            <div className="flex flex-wrap gap-2">
+              {authUser.role === 'student' ? (
+                <button
+                  onClick={() => onNavigate('student-tasks')}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  Vào Góc Học sinh & Bài được giao <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  onClick={() => onNavigate('teacher-overview')}
+                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  Vào Dashboard Quản lý Giáo viên <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               )}
             </div>
           )}
 
           {/* Real Computed Ecosystem Counts */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
               <div className="text-xl font-extrabold font-mono text-sky-700">{ALL_EXPERIMENTS.length}</div>
               <div className="text-xs text-slate-600 mt-0.5">Thí nghiệm ảo 2D</div>
@@ -297,251 +315,199 @@ export const HomePage: React.FC<HomePageProps> = ({
             <div className="text-sm font-bold text-white">{activeSlide.title}</div>
             <div className="text-xs font-mono text-cyan-300">{activeSlide.formula}</div>
           </div>
-          {currentUser.role !== 'parent' && (
-            <button
-              onClick={() => onOpenExperiment(activeSlide.expId)}
-              className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-            >
-              Mở phòng Lab thực hành ngay <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <button
+            onClick={() => onOpenExperiment(activeSlide.expId)}
+            className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            Mở phòng Lab thực hành ngay <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </section>
 
-      {currentUser.role === 'parent' ? (
-        <section className="bg-sky-50 border border-sky-200 rounded-2xl p-6 space-y-3">
-          <h2 className="text-lg font-bold text-sky-950">Cổng Theo dõi dành cho Phụ huynh</h2>
-          <p className="text-sm text-sky-900">
-            Tài khoản hiện tại được liên kết duy nhất với học sinh <strong>Nguyễn Minh Anh (Lớp 11A1)</strong>. Vui lòng mở mục <strong>Kết quả</strong> để xem điểm kiểm tra, số thí nghiệm đã hoàn thành và nhận xét của giáo viên.
-          </p>
-          <button
-            onClick={() => onNavigate('results')}
-            className="px-4 py-2 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700"
-          >
-            Xem kết quả học tập của con
-          </button>
-        </section>
-      ) : (
-        <>
-          {/* Grade 10, 11, 12 Curriculum Cards */}
-          <section className="space-y-3">
-            <h2 className="text-lg font-bold text-slate-900">Chương trình Vật lý THPT (GDPT 2018)</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {[
-                {
-                  grade: 10,
-                  sec: 'grade-10' as NavSectionId,
-                  topics: 'Phép đo & Sai số, Động học, Định luật Newton, Năng lượng, Động lượng, Chuyển động tròn, Hooke.',
-                },
-                {
-                  grade: 11,
-                  sec: 'grade-11' as NavSectionId,
-                  topics: 'Dao động điều hòa, Con lắc, Sóng cơ, Sóng âm, Khe Young, Điện trường, Tụ điện, Định luật Ohm.',
-                },
-                {
-                  grade: 12,
-                  sec: 'grade-12' as NavSectionId,
-                  topics: 'Vật lý nhiệt, Khí lí tưởng, Từ trường, Cảm ứng điện từ, Máy biến áp, Phóng xạ & Hạt nhân.',
-                },
-              ].map((item) => (
-                <button
-                  key={item.grade}
-                  onClick={() => onNavigate(item.sec)}
-                  className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-5 transition-colors space-y-2"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-sky-700 uppercase tracking-wider">
-                      Kết nối tri thức
-                    </span>
-                    <GraduationCap className="w-5 h-5 text-sky-600" />
-                  </div>
-                  <div className="text-lg font-bold text-slate-900">Vật lý Lớp {item.grade}</div>
-                  <p className="text-xs text-slate-600 leading-relaxed">{item.topics}</p>
-                  <div className="text-xs font-semibold text-sky-700 inline-flex items-center gap-1 pt-1">
-                    Khám phá bài học <ArrowRight className="w-3.5 h-3.5" />
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
+      {/* Real 2-Role Login Portals (Góc Giáo viên & Góc Học sinh ONLY) */}
+      <AuthPortals
+        currentUser={authUser}
+        mustChangePassword={mustChangePassword}
+        onAuthenticated={onAuthenticated}
+        onLoggedOut={onLoggedOut}
+      />
 
-          {/* 7 Virtual Labs & Specialized Studios */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900">7 Phòng Lab Ảo & Xưởng Thực hành Chuyên sâu</h2>
-              <button
-                onClick={() => onNavigate('lab-hub')}
-                className="text-xs font-semibold text-sky-700 hover:underline inline-flex items-center gap-1"
-              >
-                Xem toàn bộ {ALL_EXPERIMENTS.length} thí nghiệm <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <button
-                onClick={() => onNavigate('circuit-studio')}
-                className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 space-y-1.5"
-              >
-                <Activity className="w-5 h-5 text-amber-600" />
-                <div className="text-sm font-bold text-slate-900">Xưởng Mạch điện</div>
-                <p className="text-xs text-slate-600">Lắp ráp mạch DC nối tiếp, song song, đo Ampe kế và Vôn kế thực.</p>
-              </button>
-              <button
-                onClick={() => onNavigate('electric-field')}
-                className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 space-y-1.5"
-              >
-                <Zap className="w-5 h-5 text-indigo-600" />
-                <div className="text-sm font-bold text-slate-900">Điện trường & Đường sức</div>
-                <p className="text-xs text-slate-600">Kéo thả điện tích điểm, bản tụ phẳng và đo đầu dò E, V.</p>
-              </button>
-              <button
-                onClick={() => onNavigate('optical-bench')}
-                className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 space-y-1.5"
-              >
-                <Eye className="w-5 h-5 text-violet-600" />
-                <div className="text-sm font-bold text-slate-900">Băng Quang học</div>
-                <p className="text-xs text-slate-600">Dựng 3 tia sáng qua thấu kính hội tụ, phân kì và gương cầu.</p>
-              </button>
-              <button
-                onClick={() => onNavigate('measurement-lab')}
-                className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 space-y-1.5"
-              >
-                <BarChart2 className="w-5 h-5 text-sky-600" />
-                <div className="text-sm font-bold text-slate-900">Phòng Đo & Sai số</div>
-                <p className="text-xs text-slate-600">Tính sai số ngẫu nhiên, hồi quy tuyến tính và xuất báo cáo Word.</p>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-              {LAB_CATEGORIES.map((cat) => (
-                <button
-                  key={cat.id}
-                  onClick={() => onNavigate('lab-hub')}
-                  className="bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-3 text-left space-y-1"
-                >
-                  <FlaskConical className="w-4 h-4 text-sky-600" />
-                  <div className="text-xs font-bold text-slate-900">{cat.shortName}</div>
-                  <div className="text-[11px] font-mono text-slate-500">
-                    {ALL_EXPERIMENTS.filter((e) => e.lab === cat.id).length} bài
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* Featured 3D Simulations & Quick Tools */}
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <Box className="w-4 h-4 text-indigo-600" />
-                  Không gian Mô phỏng 3D WebGL nổi bật
-                </h2>
-                <button
-                  onClick={() => onNavigate('space-3d')}
-                  className="text-xs font-semibold text-indigo-700 hover:underline"
-                >
-                  Xem cả {SIMULATIONS_3D.length} mô hình
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {SIMULATIONS_3D.slice(0, 6).map((sim) => (
-                  <button
-                    key={sim.id}
-                    onClick={() => onOpenSim3D(sim.id)}
-                    className="text-left p-3 rounded-lg bg-slate-50 border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40"
-                  >
-                    <div className="text-[11px] font-mono font-semibold text-indigo-700">
-                      3D #{sim.index} · Lớp {sim.grade}
-                    </div>
-                    <div className="text-xs font-bold text-slate-900 mt-0.5">{sim.title}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-              <h2 className="text-base font-bold text-slate-900">Công cụ Học tập & Tính toán nhanh</h2>
-              <div className="space-y-2">
-                <button
-                  onClick={() => onNavigate('encyclopedia')}
-                  className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-left"
-                >
-                  <span className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
-                    <BookOpen className="w-4 h-4 text-sky-600" /> Bách khoa Vật lý THPT
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400" />
-                </button>
-                <button
-                  onClick={() => onNavigate('formulas')}
-                  className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-left"
-                >
-                  <span className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
-                    <Sigma className="w-4 h-4 text-indigo-600" /> Kho Công thức Lớp 10–11–12
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400" />
-                </button>
-                <button
-                  onClick={() => onNavigate('solver')}
-                  className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-left"
-                >
-                  <span className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
-                    <Calculator className="w-4 h-4 text-emerald-600" /> Bộ giải & Tính toán từng bước
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400" />
-                </button>
-                <button
-                  onClick={() => onNavigate('unit-converter')}
-                  className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-left"
-                >
-                  <span className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
-                    <Compass className="w-4 h-4 text-cyan-600" /> Đổi đơn vị SI đa đại lượng
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400" />
-                </button>
-              </div>
-            </div>
-          </section>
-        </>
-      )}
-
-      {/* 3 Role Login Portals */}
+      {/* Grade 10, 11, 12 Curriculum Cards */}
       <section className="space-y-3">
-        <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-sky-600" />
-          3 Cổng truy cập theo Vai trò
-        </h2>
+        <h2 className="text-lg font-bold text-slate-900">Chương trình Vật lý THPT (GDPT 2018 · Kết nối tri thức)</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {accounts.map((acc) => {
-            const active = acc.id === currentUser.id;
-            return (
-              <div
-                key={acc.id}
-                className={`bg-white rounded-xl p-5 border flex flex-col justify-between gap-3 ${
-                  active ? 'border-sky-500 ring-2 ring-sky-100' : 'border-slate-200'
-                }`}
-              >
-                <div>
-                  <div className="text-xs font-bold text-sky-700 uppercase">{acc.title}</div>
-                  <div className="text-base font-bold text-slate-900 mt-1">{acc.name}</div>
-                  <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                    {acc.role === 'teacher'
-                      ? 'Soạn bài giảng, trình diễn thí nghiệm lớn, vẽ hình đề thi, trộn đề, giao nhiệm vụ và xuất Word/Excel.'
-                      : acc.role === 'student'
-                      ? 'Thực hành thí nghiệm theo quy trình 10 bước, dự đoán – đo đạc – vẽ đồ thị và luyện tập tự đánh giá.'
-                      : 'Theo dõi kết quả kiểm tra, tiến độ thực hành và nhận xét của giáo viên dành riêng cho con.'}
-                  </p>
-                </div>
-                <button
-                  onClick={() => onSwitchAccount(acc)}
-                  className={`py-2 rounded-lg text-xs font-semibold ${
-                    active ? 'bg-sky-600 text-white' : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {active ? 'Đang đăng nhập' : 'Đăng nhập vai trò này'}
-                </button>
+          {[
+            {
+              grade: 10,
+              sec: 'grade-10' as NavSectionId,
+              topics: 'Động học, Động lực học Newton, Năng lượng – Công – Công suất, Động lượng, Chuyển động tròn, Biến dạng & Chuyên đề 10.',
+            },
+            {
+              grade: 11,
+              sec: 'grade-11' as NavSectionId,
+              topics: 'Dao động điều hòa, Sóng cơ & Giao thoa, Điện trường – Tụ điện, Dòng điện – Mạch điện & Chuyên đề 11.',
+            },
+            {
+              grade: 12,
+              sec: 'grade-12' as NavSectionId,
+              topics: 'Vật lý nhiệt, Khí lí tưởng, Từ trường & Cảm ứng điện từ, Vật lý hạt nhân, Phóng xạ & Chuyên đề 12.',
+            },
+          ].map((item) => (
+            <button
+              key={item.grade}
+              onClick={() => onNavigate(item.sec)}
+              className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-5 transition-colors space-y-2"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-sky-700 uppercase tracking-wider">
+                  HK1 · HK2 · Chuyên đề
+                </span>
+                <GraduationCap className="w-5 h-5 text-sky-600" />
               </div>
-            );
-          })}
+              <div className="text-lg font-bold text-slate-900">Vật lý Lớp {item.grade}</div>
+              <p className="text-xs text-slate-600 leading-relaxed">{item.topics}</p>
+              <div className="text-xs font-semibold text-sky-700 inline-flex items-center gap-1 pt-1">
+                Vào không gian 7 tab bài học <ArrowRight className="w-3.5 h-3.5" />
+              </div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* 7 Virtual Labs & Specialized Studios */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold text-slate-900">7 Phòng Lab Ảo & Xưởng Thực hành Chuyên sâu</h2>
+          <button
+            onClick={() => onNavigate('lab-hub')}
+            className="text-xs font-semibold text-sky-700 hover:underline inline-flex items-center gap-1"
+          >
+            Xem toàn bộ {ALL_EXPERIMENTS.length} thí nghiệm <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <button
+            onClick={() => onNavigate('circuit-studio')}
+            className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 space-y-1.5"
+          >
+            <Activity className="w-5 h-5 text-amber-600" />
+            <div className="text-sm font-bold text-slate-900">Xưởng Mạch điện</div>
+            <p className="text-xs text-slate-600">Lắp ráp mạch DC nối tiếp, song song, đo Ampe kế và Vôn kế thực.</p>
+          </button>
+          <button
+            onClick={() => onNavigate('electric-field')}
+            className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 space-y-1.5"
+          >
+            <Zap className="w-5 h-5 text-indigo-600" />
+            <div className="text-sm font-bold text-slate-900">Điện trường & Đường sức</div>
+            <p className="text-xs text-slate-600">Kéo thả điện tích điểm, bản tụ phẳng và đo đầu dò E, V.</p>
+          </button>
+          <button
+            onClick={() => onNavigate('optical-bench')}
+            className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 space-y-1.5"
+          >
+            <Eye className="w-5 h-5 text-violet-600" />
+            <div className="text-sm font-bold text-slate-900">Băng Quang học</div>
+            <p className="text-xs text-slate-600">Dựng 3 tia sáng qua thấu kính hội tụ, phân kì và gương cầu.</p>
+          </button>
+          <button
+            onClick={() => onNavigate('measurement-lab')}
+            className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 space-y-1.5"
+          >
+            <BarChart2 className="w-5 h-5 text-sky-600" />
+            <div className="text-sm font-bold text-slate-900">Phòng Đo & Sai số</div>
+            <p className="text-xs text-slate-600">Tính sai số ngẫu nhiên, hồi quy tuyến tính và xuất báo cáo Word.</p>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+          {LAB_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              onClick={() => onNavigate('lab-hub')}
+              className="bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-3 text-left space-y-1"
+            >
+              <FlaskConical className="w-4 h-4 text-sky-600" />
+              <div className="text-xs font-bold text-slate-900">{cat.shortName}</div>
+              <div className="text-[11px] font-mono text-slate-500">
+                {ALL_EXPERIMENTS.filter((e) => e.lab === cat.id).length} bài
+              </div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Featured 3D Simulations & Quick Tools */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Box className="w-4 h-4 text-indigo-600" />
+              Không gian Mô phỏng 3D WebGL nổi bật
+            </h2>
+            <button
+              onClick={() => onNavigate('space-3d')}
+              className="text-xs font-semibold text-indigo-700 hover:underline"
+            >
+              Xem cả {SIMULATIONS_3D.length} mô hình
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {SIMULATIONS_3D.slice(0, 6).map((sim) => (
+              <button
+                key={sim.id}
+                onClick={() => onOpenSim3D(sim.id)}
+                className="text-left p-3 rounded-lg bg-slate-50 border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40"
+              >
+                <div className="text-[11px] font-mono font-semibold text-indigo-700">
+                  3D #{sim.index} · Lớp {sim.grade}
+                </div>
+                <div className="text-xs font-bold text-slate-900 mt-0.5">{sim.title}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <h2 className="text-base font-bold text-slate-900">Công cụ Học tập & Tính toán nhanh</h2>
+          <div className="space-y-2">
+            <button
+              onClick={() => onNavigate('encyclopedia')}
+              className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-left"
+            >
+              <span className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
+                <BookOpen className="w-4 h-4 text-sky-600" /> Bách khoa Vật lý THPT
+              </span>
+              <ArrowRight className="w-4 h-4 text-slate-400" />
+            </button>
+            <button
+              onClick={() => onNavigate('formulas')}
+              className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-left"
+            >
+              <span className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
+                <Sigma className="w-4 h-4 text-indigo-600" /> Kho Công thức Lớp 10–11–12
+              </span>
+              <ArrowRight className="w-4 h-4 text-slate-400" />
+            </button>
+            <button
+              onClick={() => onNavigate('solver')}
+              className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-left"
+            >
+              <span className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
+                <Calculator className="w-4 h-4 text-emerald-600" /> Bộ giải & Tính toán từng bước
+              </span>
+              <ArrowRight className="w-4 h-4 text-slate-400" />
+            </button>
+            <button
+              onClick={() => onNavigate('unit-converter')}
+              className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-left"
+            >
+              <span className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
+                <Compass className="w-4 h-4 text-cyan-600" /> Đổi đơn vị SI đa đại lượng
+              </span>
+              <ArrowRight className="w-4 h-4 text-slate-400" />
+            </button>
+          </div>
         </div>
       </section>
     </div>

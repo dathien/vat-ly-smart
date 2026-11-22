@@ -2,8 +2,10 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { CloudUpload, RefreshCw, X } from 'lucide-react';
 import { AssessmentSuite } from './components/assessment/AssessmentSuite';
+import { OnlineExamRoom } from './components/assessment/OnlineExamRoom';
 import { CurriculumPage } from './components/CurriculumPage';
 import { HomePage } from './components/HomePage';
 import { LabHubPage } from './components/lab/LabHubPage';
@@ -11,26 +13,40 @@ import { Footer } from './components/layout/Footer';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopHeader } from './components/layout/TopHeader';
 import { LearningHubViews } from './components/learning/LearningHubViews';
-import { ManagementSuite } from './components/management/ManagementSuite';
+import { ManagementSectionId, ManagementSuite } from './components/management/ManagementSuite';
 import { DrawingStudio } from './components/materials/DrawingStudio';
 import { MaterialToolsViews } from './components/materials/MaterialToolsViews';
-import { Space3DPage } from './components/space3d/Space3DPage';
+import { OfflineManagerPage } from './components/pwa/OfflineManagerPage';
+import { UserGuidePage } from './components/pwa/UserGuidePage';
 import { CircuitStudio } from './components/studios/CircuitStudio';
 import { ElectricFieldLab } from './components/studios/ElectricFieldLab';
 import { MeasurementLab } from './components/studios/MeasurementLab';
 import { OpticalBenchStudio } from './components/studios/OpticalBenchStudio';
 import {
-  DEMO_ACCOUNTS,
-  INITIAL_ASSIGNMENTS,
-  INITIAL_CLASSES,
   INITIAL_EXAM_PAPERS,
   INITIAL_RESULTS,
   INITIAL_STUDENTS,
   QUESTION_BANK_DATA,
 } from './data/knowledgeAndBank';
 import {
-  AssignmentTask,
-  ClassGroup,
+  signOutFirebase,
+  subscribeFirebaseAuth,
+  testFirestoreConnection,
+} from './firebase';
+import { useConnectivity } from './hooks/useConnectivity';
+import { usePWAUpdate } from './hooks/usePWAUpdate';
+
+const Space3DPage = React.lazy(() =>
+  import('./components/space3d/Space3DPage').then((m) => ({ default: m.Space3DPage }))
+);
+import {
+  examPapersToVariants,
+  lmsApi,
+  StudentDashboardData,
+  TeacherBootstrapData,
+} from './services/lmsApi';
+import { AuthUserProfile } from './types/lms';
+import {
   ExamPaper,
   ExamResult,
   ExamSet,
@@ -51,8 +67,7 @@ function loadStored<T>(key: string, fallback: T): T {
   }
 }
 
-const PARENT_ALLOWED: NavSectionId[] = ['home', 'results', 'account'];
-const TEACHER_ONLY: NavSectionId[] = [
+const TEACHER_ONLY_SECTIONS: NavSectionId[] = [
   'drawing-studio',
   'formula-editor',
   'whiteboard',
@@ -63,20 +78,50 @@ const TEACHER_ONLY: NavSectionId[] = [
   'exam-specs',
   'exam-builder',
   'exam-shuffle',
+  'teacher-overview',
   'classes',
   'students',
+  'assignments',
+  'assign-homework',
+  'assign-test',
+  'online-exam-admin',
+  'assign-lab',
+  'monitoring',
+  'grading',
   'reports',
 ];
 
+const STUDENT_ONLY_SECTIONS: NavSectionId[] = [
+  'student-overview',
+  'student-tasks',
+  'student-exam-room',
+  'student-lab-reports',
+  'student-notifications',
+];
+
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<UserAccount>(() =>
-    loadStored('pls2026_user', DEMO_ACCOUNTS[0])
-  );
+  const {
+    isOnline,
+    status: connectivityStatus,
+    pendingCount: pendingSyncCount,
+    verifyConnection,
+    setSyncResult,
+  } = useConnectivity();
+  const { needRefresh, updating, applyUpdate, dismissUpdate } = usePWAUpdate();
+  const [dismissedPendingToast, setDismissedPendingToast] = useState(false);
+
+  const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
+  const [teacherData, setTeacherData] = useState<TeacherBootstrapData | null>(null);
+  const [studentData, setStudentData] = useState<StudentDashboardData | null>(null);
+
   const [activeSection, setActiveSection] = useState<NavSectionId>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [pendingExpId, setPendingExpId] = useState<string | null>(null);
   const [pendingSim3dId, setPendingSim3dId] = useState<string | null>(null);
+  const [activeExamAssignmentId, setActiveExamAssignmentId] = useState<string | null>(null);
+  const [activeReviewAttemptId, setActiveReviewAttemptId] = useState<string | null>(null);
 
   const [questions, setQuestions] = useState<QuestionItem[]>(() => {
     const stored = loadStored<QuestionItem[]>('pls2026_questions', QUESTION_BANK_DATA);
@@ -98,6 +143,7 @@ export default function App() {
     });
     return Array.from(byId.values());
   });
+
   const [exams, setExams] = useState<ExamPaper[]>(() => {
     const loaded = loadStored<ExamPaper[]>('pls2026_exams', INITIAL_EXAM_PAPERS);
     const currentBank = loadStored<QuestionItem[]>('pls2026_questions', QUESTION_BANK_DATA);
@@ -106,7 +152,6 @@ export default function App() {
     currentBank.forEach((q) => mergedBankMap.set(q.id, q));
     const fullBank = Array.from(mergedBankMap.values());
 
-    // Preserve ALL teacher-created exams. Replace only untouched legacy 4-question default seeds if new seeds are missing.
     const legacyDefaultIds = new Set(['exam-11-hk1', 'exam-12-hk1']);
     const keptCustom = loaded.filter(
       (ex) => !(legacyDefaultIds.has(ex.id) && ex.questionIds.length <= 4)
@@ -139,28 +184,17 @@ export default function App() {
       };
     });
   });
+
   const [examSets, setExamSets] = useState<ExamSet[]>(() =>
     loadStored<ExamSet[]>('pls2026_exam_sets', [])
   );
   const [results, setResults] = useState<ExamResult[]>(() =>
     loadStored('pls2026_results', INITIAL_RESULTS)
   );
-  const [classes, setClasses] = useState<ClassGroup[]>(() =>
-    loadStored('pls2026_classes', INITIAL_CLASSES)
-  );
-  const [students, setStudents] = useState<StudentRecord[]>(() =>
-    loadStored('pls2026_students', INITIAL_STUDENTS)
-  );
-  const [assignments, setAssignments] = useState<AssignmentTask[]>(() =>
-    loadStored('pls2026_assignments', INITIAL_ASSIGNMENTS)
-  );
   const [snapshots, setSnapshots] = useState<SavedLabSnapshot[]>(() =>
     loadStored('pls2026_snapshots', [])
   );
 
-  useEffect(() => {
-    localStorage.setItem('pls2026_user', JSON.stringify(currentUser));
-  }, [currentUser]);
   useEffect(() => {
     localStorage.setItem('pls2026_questions', JSON.stringify(questions));
   }, [questions]);
@@ -174,74 +208,216 @@ export default function App() {
     localStorage.setItem('pls2026_results', JSON.stringify(results));
   }, [results]);
   useEffect(() => {
-    localStorage.setItem('pls2026_classes', JSON.stringify(classes));
-  }, [classes]);
-  useEffect(() => {
-    localStorage.setItem('pls2026_students', JSON.stringify(students));
-  }, [students]);
-  useEffect(() => {
-    localStorage.setItem('pls2026_assignments', JSON.stringify(assignments));
-  }, [assignments]);
-  useEffect(() => {
     localStorage.setItem('pls2026_snapshots', JSON.stringify(snapshots));
   }, [snapshots]);
 
-  const safeNavigate = (target: NavSectionId) => {
-    if (currentUser.role === 'parent' && !PARENT_ALLOWED.includes(target)) {
-      setActiveSection('results');
+  const refreshLmsData = useCallback(async (user: AuthUserProfile | null) => {
+    if (!user) {
+      setTeacherData(null);
+      setStudentData(null);
       return;
     }
-    if (currentUser.role === 'student' && TEACHER_ONLY.includes(target)) {
-      setActiveSection('home');
+    try {
+      if ((user.role === 'teacher' || user.role === 'admin') && user.status === 'active') {
+        const tData = await lmsApi.getTeacherBootstrap();
+        setTeacherData(tData);
+        setStudentData(null);
+      } else {
+        const sData = await lmsApi.getStudentDashboard();
+        setStudentData(sData);
+        setTeacherData(null);
+      }
+    } catch {
+      // Handle quietly if token expired
+    }
+  }, []);
+
+  // Restore real session from server & initialize Firebase Auth / Firestore connection check
+  useEffect(() => {
+    let mounted = true;
+
+    // Khi ngoại tuyến, không gọi mạng Firebase/API để tránh phát sinh lỗi không cần thiết
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      void testFirestoreConnection()
+        .then((diag) => {
+          if (!mounted) return;
+          console.info(
+            `[Firebase SDK] projectId=${diag.projectId} sdk=${diag.sdkInitialized} firestore=${diag.firestoreStatus} — ${diag.detail}`
+          );
+        })
+        .catch(() => {});
+
+      lmsApi
+        .getMe()
+        .then((res) => {
+          if (!mounted || !res.user) return;
+          setAuthUser(res.user);
+          setMustChangePassword(Boolean(res.mustChangePassword));
+          void refreshLmsData(res.user);
+        })
+        .catch(() => {
+          // Not logged in on LMS yet
+        });
+    }
+
+    const unsubFirebase = subscribeFirebaseAuth((fbUser) => {
+      if (!mounted || !fbUser) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      // Chỉ đồng bộ token nếu session LMS hiện chưa khôi phục được
+      lmsApi.getMe().catch(async () => {
+        try {
+          const idToken = await fbUser.getIdToken();
+          const res = await lmsApi.loginFirebase({
+            idToken,
+            requestedPortal: 'student',
+          });
+          if (mounted && res.user) {
+            setAuthUser(res.user);
+            void refreshLmsData(res.user);
+          }
+        } catch {
+          // Bỏ qua nếu tài khoản đang pending_teacher hoặc chưa kích hoạt
+        }
+      });
+    });
+
+    return () => {
+      mounted = false;
+      unsubFirebase();
+    };
+  }, [refreshLmsData]);
+
+  // Auto-sync teacher exam variants to server whenever teacher is active or exams update (chỉ khi đang trực tuyến)
+  useEffect(() => {
+    if (!isOnline) return;
+    if (!authUser || (authUser.role !== 'teacher' && authUser.role !== 'admin') || authUser.status !== 'active') {
+      return;
+    }
+    const variants = examPapersToVariants(exams, questions);
+    if (variants.length > 0) {
+      void lmsApi.syncExamVariants(variants).catch(() => {});
+    }
+  }, [authUser, exams, questions, isOnline]);
+
+  const compatUserAccount: UserAccount = useMemo(() => {
+    if (!authUser) {
+      return {
+        id: 'visitor',
+        name: 'Khách tham quan',
+        role: 'student',
+        email: '',
+        title: 'Chưa đăng nhập',
+      };
+    }
+    return {
+      id: authUser.uid,
+      name: authUser.displayName,
+      role: authUser.role === 'student' ? 'student' : 'teacher',
+      email: authUser.email,
+      classId: authUser.classIds[0],
+      linkedStudentId: authUser.uid,
+      title: authUser.role === 'student' ? 'Học sinh' : 'Giáo viên',
+    };
+  }, [authUser]);
+
+  const compatStudents: StudentRecord[] = useMemo(() => {
+    if (teacherData?.students?.length) {
+      return teacherData.students.map((s) => ({
+        id: s.id,
+        name: s.fullName,
+        code: s.studentCode,
+        classId: s.classId,
+        parentName: '',
+        completedLabIds: s.completedLabIds,
+        averageScore: 0,
+        teacherComment: s.teacherComment,
+      }));
+    }
+    return INITIAL_STUDENTS;
+  }, [teacherData]);
+
+  const safeNavigate = (target: NavSectionId) => {
+    const isTeacher =
+      authUser && (authUser.role === 'teacher' || authUser.role === 'admin') && authUser.status === 'active';
+
+    if (TEACHER_ONLY_SECTIONS.includes(target) && !isTeacher) {
+      setActiveSection('account');
+      return;
+    }
+    if (STUDENT_ONLY_SECTIONS.includes(target) && !authUser) {
+      setActiveSection('account');
       return;
     }
     if (target !== 'lab-hub') setPendingExpId(null);
     if (target !== 'space-3d') setPendingSim3dId(null);
+    if (target !== 'student-exam-room') {
+      setActiveExamAssignmentId(null);
+      setActiveReviewAttemptId(null);
+    }
     setActiveSection(target);
   };
 
-  const handleSwitchAccount = (acc: UserAccount) => {
-    setCurrentUser(acc);
-    if (acc.role === 'parent' && !PARENT_ALLOWED.includes(activeSection)) {
-      setActiveSection('results');
-    } else if (acc.role === 'student' && TEACHER_ONLY.includes(activeSection)) {
-      setActiveSection('home');
+  const handleAuthenticated = (user: AuthUserProfile, mustChange?: boolean) => {
+    setAuthUser(user);
+    setMustChangePassword(Boolean(mustChange));
+    void refreshLmsData(user);
+    if (user.role === 'teacher' || user.role === 'admin') {
+      if (activeSection === 'account' || STUDENT_ONLY_SECTIONS.includes(activeSection)) {
+        setActiveSection('teacher-overview');
+      }
+    } else {
+      if (activeSection === 'account' || TEACHER_ONLY_SECTIONS.includes(activeSection)) {
+        setActiveSection('student-overview');
+      }
     }
   };
 
+  const handleLoggedOut = () => {
+    void signOutFirebase();
+    setAuthUser(null);
+    setMustChangePassword(false);
+    setTeacherData(null);
+    setStudentData(null);
+    setActiveExamAssignmentId(null);
+    setActiveReviewAttemptId(null);
+    setActiveSection('home');
+  };
+
   const handleOpenExperiment = (expId: string) => {
-    if (currentUser.role === 'parent') return;
     setPendingExpId(expId);
     setActiveSection('lab-hub');
   };
 
   const handleOpenSim3D = (simId: string) => {
-    if (currentUser.role === 'parent') return;
     setPendingSim3dId(simId);
     setActiveSection('space-3d');
   };
 
-  const handleMarkLabCompleted = (expId: string) => {
-    const stuId = currentUser.linkedStudentId || 'stu-01';
-    setStudents((prev) =>
-      prev.map((s) =>
-        s.id === stuId && !s.completedLabIds.includes(expId)
-          ? { ...s, completedLabIds: [...s.completedLabIds, expId] }
-          : s
-      )
-    );
+  const handleEnterExamRoom = (assignmentId: string, reviewAttemptId?: string) => {
+    setActiveExamAssignmentId(assignmentId);
+    setActiveReviewAttemptId(reviewAttemptId || null);
+    setActiveSection('student-exam-room');
   };
 
-  const activeStudent = students.find((s) => s.id === (currentUser.linkedStudentId || 'stu-01'));
+  const unreadNotifCount = useMemo(() => {
+    if (!authUser || !studentData) return 0;
+    return studentData.notifications.filter((n) => !n.readByUids.includes(authUser.uid)).length;
+  }, [authUser, studentData]);
+
+  const completedLabIds = useMemo(() => {
+    if (!studentData) return [];
+    return Array.from(new Set(studentData.labReports.map((r) => r.experimentId)));
+  }, [studentData]);
 
   const renderSection = () => {
     switch (activeSection) {
       case 'home':
         return (
           <HomePage
-            currentUser={currentUser}
-            accounts={DEMO_ACCOUNTS}
-            onSwitchAccount={handleSwitchAccount}
+            authUser={authUser}
+            mustChangePassword={mustChangePassword}
+            onAuthenticated={handleAuthenticated}
+            onLoggedOut={handleLoggedOut}
             onNavigate={safeNavigate}
             onOpenExperiment={handleOpenExperiment}
             onOpenSim3D={handleOpenSim3D}
@@ -251,6 +427,8 @@ export default function App() {
         return (
           <CurriculumPage
             grade={10}
+            currentAuthUser={authUser}
+            questions={questions}
             onOpenExperiment={handleOpenExperiment}
             onOpenSim3D={handleOpenSim3D}
           />
@@ -259,6 +437,8 @@ export default function App() {
         return (
           <CurriculumPage
             grade={11}
+            currentAuthUser={authUser}
+            questions={questions}
             onOpenExperiment={handleOpenExperiment}
             onOpenSim3D={handleOpenSim3D}
           />
@@ -267,6 +447,8 @@ export default function App() {
         return (
           <CurriculumPage
             grade={12}
+            currentAuthUser={authUser}
+            questions={questions}
             onOpenExperiment={handleOpenExperiment}
             onOpenSim3D={handleOpenSim3D}
           />
@@ -274,16 +456,25 @@ export default function App() {
       case 'lab-hub':
         return (
           <LabHubPage
-            role={currentUser.role}
+            role={compatUserAccount.role}
             initialExperimentId={pendingExpId}
             onClearInitial={() => setPendingExpId(null)}
             onSaveSnapshot={(snap) => setSnapshots((prev) => [snap, ...prev.slice(0, 29)])}
-            onMarkCompleted={handleMarkLabCompleted}
-            completedIds={activeStudent?.completedLabIds || []}
+            completedIds={completedLabIds}
           />
         );
       case 'space-3d':
-        return <Space3DPage initialSimId={pendingSim3dId} />;
+        return (
+          <Suspense
+            fallback={
+              <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-600">
+                Đang tải mô phỏng Vật lý 3D WebGL...
+              </div>
+            }
+          >
+            <Space3DPage initialSimId={pendingSim3dId} />
+          </Suspense>
+        );
       case 'circuit-studio':
         return <CircuitStudio />;
       case 'electric-field':
@@ -312,6 +503,16 @@ export default function App() {
       case 'worksheets':
       case 'lab-sheets':
         return <MaterialToolsViews section={activeSection} questions={questions} />;
+      case 'student-exam-room':
+        return (
+          <OnlineExamRoom
+            assignmentId={activeExamAssignmentId}
+            reviewAttemptId={activeReviewAttemptId}
+            availableAssignments={studentData?.assignments || []}
+            onBackToTasks={() => safeNavigate('student-tasks')}
+            onFinished={() => void refreshLmsData(authUser)}
+          />
+        );
       case 'question-bank':
       case 'exam-matrix':
       case 'exam-specs':
@@ -319,11 +520,10 @@ export default function App() {
       case 'exam-repo':
       case 'exam-shuffle':
       case 'answer-sheet':
-      case 'results':
         return (
           <AssessmentSuite
             section={activeSection}
-            currentUser={currentUser}
+            currentUser={compatUserAccount}
             questions={questions}
             onAddQuestion={(q) => setQuestions((p) => [q, ...p])}
             onUpdateQuestion={(updated) =>
@@ -398,54 +598,70 @@ export default function App() {
             }}
             results={results}
             onAddResult={(r) => setResults((p) => [r, ...p])}
-            students={students}
+            students={compatStudents}
           />
         );
+      case 'results':
+      case 'teacher-overview':
       case 'classes':
       case 'students':
       case 'assignments':
+      case 'assign-homework':
+      case 'assign-test':
+      case 'online-exam-admin':
+      case 'assign-lab':
+      case 'monitoring':
+      case 'grading':
       case 'reports':
+      case 'student-overview':
+      case 'student-tasks':
+      case 'student-lab-reports':
+      case 'student-notifications':
       case 'account':
         return (
           <ManagementSuite
-            section={activeSection}
-            currentUser={currentUser}
-            accounts={DEMO_ACCOUNTS}
-            onSwitchAccount={handleSwitchAccount}
-            classes={classes}
-            onAddClass={(c) => setClasses((p) => [...p, c])}
-            students={students}
-            onUpdateStudentComment={(sid, comment) =>
-              setStudents((p) => p.map((s) => (s.id === sid ? { ...s, teacherComment: comment } : s)))
-            }
-            assignments={assignments}
-            onAddAssignment={(task) => setAssignments((p) => [task, ...p])}
-            onMarkSubmitted={(taskId, studentId) =>
-              setAssignments((p) =>
-                p.map((t) =>
-                  t.id === taskId && !t.submittedStudentIds.includes(studentId)
-                    ? { ...t, submittedStudentIds: [...t.submittedStudentIds, studentId] }
-                    : t
-                )
-              )
-            }
+            section={activeSection as ManagementSectionId}
+            authUser={authUser}
+            mustChangePassword={mustChangePassword}
+            teacherData={teacherData}
+            studentData={studentData}
+            exams={exams}
+            examSets={examSets}
+            questions={questions}
+            onAuthenticated={handleAuthenticated}
+            onLoggedOut={handleLoggedOut}
+            onRefreshData={() => void refreshLmsData(authUser)}
             onOpenExperiment={handleOpenExperiment}
-            results={results}
+            onEnterExamRoom={handleEnterExamRoom}
+            onNavigate={safeNavigate}
           />
         );
+      case 'offline-manager':
+        return (
+          <OfflineManagerPage
+            authUser={authUser}
+            isOnline={isOnline}
+            onVerifyConnection={verifyConnection}
+            onSyncPhaseChange={setSyncResult}
+            onAfterSyncSuccess={() => void refreshLmsData(authUser)}
+          />
+        );
+      case 'user-guide':
+        return <UserGuidePage onNavigate={safeNavigate} />;
       default:
         return null;
     }
   };
 
-  // Expose saved snapshots count subtly in document title if needed; keep UI free of clutter
   void snapshots;
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
         activeSection={activeSection}
-        role={currentUser.role}
+        role={authUser ? authUser.role : 'visitor'}
+        unreadNotificationCount={unreadNotifCount}
+        pendingSyncCount={pendingSyncCount}
         onNavigate={safeNavigate}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -453,9 +669,10 @@ export default function App() {
 
       <div className="flex-1 flex flex-col min-w-0 min-h-screen">
         <TopHeader
-          currentUser={currentUser}
-          accounts={DEMO_ACCOUNTS}
-          onSwitchAccount={handleSwitchAccount}
+          authUser={authUser}
+          connectivityStatus={connectivityStatus}
+          pendingSyncCount={pendingSyncCount}
+          onNavigate={safeNavigate}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenExperiment={handleOpenExperiment}
           onOpenSim3D={handleOpenSim3D}
@@ -466,6 +683,80 @@ export default function App() {
           <Footer />
         </main>
       </div>
+
+      {/* Thông báo có phiên bản mới (chỉ cập nhật khi người dùng chọn, không xóa dữ liệu IndexedDB) */}
+      {needRefresh && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-white border border-sky-300 rounded-2xl shadow-xl p-4 space-y-2.5 print:hidden">
+          <div className="flex items-start justify-between gap-2">
+            <div className="text-xs font-bold text-slate-900">
+              Đã có phiên bản mới của PHYSICS LAB SMART 2026
+            </div>
+            <button
+              type="button"
+              onClick={dismissUpdate}
+              className="p-0.5 text-slate-400 hover:text-slate-700"
+              aria-label="Đóng thông báo cập nhật"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Cập nhật sẽ làm mới giao diện và tài nguyên mà không xóa các bài thực hành chưa đồng bộ trên thiết bị.
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={updating}
+              onClick={() => void applyUpdate()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${updating ? 'animate-spin' : ''}`} />
+              {updating ? 'Đang cập nhật...' : 'Cập nhật ngay'}
+            </button>
+            <button
+              type="button"
+              onClick={dismissUpdate}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-medium"
+            >
+              Để sau
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Nhắc nhẹ khi có mạng trở lại và còn dữ liệu thực hành chưa đồng bộ */}
+      {!needRefresh &&
+        isOnline &&
+        pendingSyncCount > 0 &&
+        !dismissedPendingToast &&
+        activeSection !== 'offline-manager' && (
+          <div className="fixed bottom-4 right-4 z-40 max-w-sm bg-white border border-emerald-200 rounded-2xl shadow-lg p-3.5 flex items-center gap-3 print:hidden">
+            <CloudUpload className="w-5 h-5 text-emerald-600 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-slate-900">
+                Có {pendingSyncCount} bài thực hành chưa đồng bộ
+              </div>
+              <div className="text-[11px] text-slate-600">
+                Mở Quản lý dữ liệu ngoại tuyến để đồng bộ vào tài khoản của bạn.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => safeNavigate('offline-manager')}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              Đồng bộ
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedPendingToast(true)}
+              className="p-0.5 text-slate-400 hover:text-slate-700"
+              aria-label="Ẩn thông báo"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
     </div>
   );
 }

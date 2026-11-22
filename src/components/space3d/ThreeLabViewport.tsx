@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Sim3DDef } from '../../types/physics';
+import { animateExtra3DSubject, buildExtra3DSubject } from './extraBuilders';
 
 interface ThreeLabViewportProps {
   sim: Sim3DDef;
@@ -115,26 +116,49 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      onWebGLContextError?.(
+        'Trình duyệt hiện không khởi tạo được ngữ cảnh đồ họa WebGL. Hãy bật tăng tốc phần cứng hoặc thử tải lại trang.'
+      );
+      return;
+    }
+
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 520;
     renderer.setSize(w, h);
+    renderer.domElement.style.touchAction = 'none';
+    renderer.domElement.style.userSelect = 'none';
+    renderer.domElement.style.webkitUserSelect = 'none';
     container.appendChild(renderer.domElement);
 
-    renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    const handleContextLost = (e: Event) => {
       e.preventDefault();
       onWebGLContextError?.('Ngữ cảnh đồ họa WebGL tạm gián đoạn. Đang chờ khôi phục...');
-    });
+    };
+    const handleContextRestored = () => {
+      onWebGLContextError?.('');
+    };
+    // Ngăn Safari macOS phóng to toàn trang khi chụm hai ngón trên Trackpad bên trong khung 3D
+    const handleSafariGesture = (e: Event) => {
+      e.preventDefault();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+    renderer.domElement.addEventListener('gesturestart', handleSafariGesture, { passive: false });
+    renderer.domElement.addEventListener('gesturechange', handleSafariGesture, { passive: false });
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b1324);
@@ -150,6 +174,9 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
+    controls.screenSpacePanning = true;
+    controls.rotateSpeed = 0.85;
+    controls.zoomSpeed = 0.85;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.minDistance = 2.5;
     controls.maxDistance = 35;
@@ -232,7 +259,7 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
     }
 
     const tick = () => {
-      if (disposed) return;
+      if (disposed || document.hidden) return;
       const delta = Math.min(0.05, clock.getDelta());
       const { sim: curSim, params: curParams, isPlaying: playing } = latestRef.current;
 
@@ -253,15 +280,45 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
       else frameId = requestAnimationFrame(tick);
     };
 
-    if (isSoftwareGl) afterDraw(tick);
-    else frameId = requestAnimationFrame(tick);
+    const scheduleNext = () => {
+      if (disposed || document.hidden) return;
+      clock.getDelta();
+      if (isSoftwareGl) afterDraw(tick);
+      else frameId = requestAnimationFrame(tick);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+      } else {
+        scheduleNext();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    scheduleNext();
 
     return () => {
       disposed = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      renderer.domElement.removeEventListener('gesturestart', handleSafariGesture);
+      renderer.domElement.removeEventListener('gesturechange', handleSafariGesture);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       ro.disconnect();
       controls.dispose();
+      // Giải phóng triệt để toàn bộ geometry, material và texture WebGL khi rời khỏi mô phỏng 3D
+      scene.traverse((obj: any) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          if (Array.isArray(obj.material)) obj.material.forEach((m: any) => m.dispose());
+          else obj.material.dispose();
+        }
+      });
+      if (scene.environment) scene.environment.dispose();
       floorTex.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -342,6 +399,10 @@ function build3DSubject(simId: string, params: Record<string, number>, group: TH
   baseSlab.receiveShadow = true;
   pedestal.add(baseSlab);
   group.add(pedestal);
+
+  if (buildExtra3DSubject(simId, params, group, state)) {
+    return;
+  }
 
   if (simId === '3d-01') {
     // Projectile 3D: Launcher stand (3 parts) + Ball + Trajectory curve
@@ -710,6 +771,10 @@ function build3DSubject(simId: string, params: Record<string, number>, group: TH
 function animate3DSubject(simId: string, params: Record<string, number>, dt: number, state: Record<string, any>) {
   state.elapsed = (state.elapsed || 0) + dt;
   const t = state.elapsed;
+
+  if (animateExtra3DSubject(simId, params, dt, state)) {
+    return;
+  }
 
   if (simId === '3d-01' && state.ball) {
     const v0 = params.v0 ?? 14;
