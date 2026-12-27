@@ -9,6 +9,8 @@ import {
   Calculator,
   ChevronDown,
   ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
   ClipboardCheck,
   ClipboardList,
   Compass,
@@ -47,6 +49,8 @@ interface SidebarProps {
   onNavigate: (id: NavSectionId) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 type VisibleRole = 'teacher' | 'student' | 'visitor';
@@ -72,6 +76,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigate,
   mobileOpen,
   onCloseMobile,
+  isCollapsed = false,
+  onToggleCollapse,
 }) => {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({
     materials: false,
@@ -234,82 +240,132 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const visibleGroups = navGroups.filter((g) => g.roles.includes(normalizedRole));
 
-  const content = (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200 w-68 select-none">
+  const renderContent = (compact: boolean) => (
+    <div
+      className={`flex flex-col h-full bg-white border-r border-slate-200 select-none transition-[width] duration-200 ${
+        compact ? 'w-14' : 'w-68'
+      }`}
+    >
       {/* App Identity */}
-      <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between">
-        <button
-          onClick={() => {
-            onNavigate('home');
-            onCloseMobile();
-          }}
-          className="flex items-center gap-2.5 text-left"
-        >
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-600 to-indigo-600 flex items-center justify-center text-white shrink-0">
-            <Atom className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="text-sm font-extrabold tracking-tight text-slate-900 leading-tight">
-              PHYSICS LAB SMART
-            </div>
-            <div className="text-xs font-semibold text-sky-700">2026 · GDPT 2018</div>
-          </div>
-        </button>
-        <button
-          onClick={onCloseMobile}
-          className="lg:hidden min-h-[44px] min-w-[44px] p-2 text-slate-600 hover:text-slate-900 flex items-center justify-center"
-        >
-          <X className="w-5 h-5" />
-        </button>
+      <div className={`${compact ? 'px-2 py-3 justify-center' : 'px-4 py-4 justify-between'} border-b border-slate-200 flex items-center`}>
+        {compact ? (
+          <button
+            onClick={() => onToggleCollapse?.()}
+            title="Mở rộng menu chính"
+            className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-600 to-indigo-600 flex items-center justify-center text-white shrink-0"
+          >
+            <PanelLeftOpen className="w-5 h-5" />
+          </button>
+        ) : (
+          <>
+            <button
+              onClick={() => {
+                onNavigate('home');
+                onCloseMobile();
+              }}
+              className="flex items-center gap-2.5 text-left min-w-0"
+            >
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-600 to-indigo-600 flex items-center justify-center text-white shrink-0">
+                <Atom className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-extrabold tracking-tight text-slate-900 leading-tight truncate">
+                  PHYSICS LAB SMART
+                </div>
+                <div className="text-xs font-semibold text-sky-700">2026 · GDPT 2018</div>
+              </div>
+            </button>
+            {onToggleCollapse && (
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                title="Thu gọn menu chính"
+                className="hidden lg:flex p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              onClick={onCloseMobile}
+              className="lg:hidden min-h-[44px] min-w-[44px] p-2 text-slate-600 hover:text-slate-900 flex items-center justify-center"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </>
+        )}
       </div>
 
       {/* Navigation Groups */}
-      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+      <nav className={`flex-1 overflow-y-auto ${compact ? 'px-1.5 py-2 space-y-2' : 'px-3 py-3 space-y-3'}`}>
         {visibleGroups.map((group) => {
           const items = group.items.filter((it) => it.roles.includes(normalizedRole));
           if (items.length === 0) return null;
-          const isCollapsed = !!collapsed[group.id];
+          const groupCollapsed = !compact && !!collapsed[group.id];
           return (
-            <div key={group.id}>
-              <button
-                onClick={() => setCollapsed((p) => ({ ...p, [group.id]: !p[group.id] }))}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 text-[11px] font-bold tracking-wider text-slate-500 hover:text-slate-800 uppercase"
-              >
-                <span>{group.label}</span>
-                {isCollapsed ? (
-                  <ChevronRight className="w-4 h-4 shrink-0" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 shrink-0" />
-                )}
-              </button>
-              {!isCollapsed && (
-                <div className="mt-1 space-y-1">
+            <div key={group.id} className={compact ? 'pb-1 border-b border-slate-100 last:border-b-0' : ''}>
+              {!compact && (
+                <button
+                  onClick={() => setCollapsed((p) => ({ ...p, [group.id]: !p[group.id] }))}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-[11px] font-bold tracking-wider text-slate-500 hover:text-slate-800 uppercase"
+                >
+                  <span>{group.label}</span>
+                  {groupCollapsed ? (
+                    <ChevronRight className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+              )}
+              {!groupCollapsed && (
+                <div className={compact ? 'space-y-1 flex flex-col items-center' : 'mt-1 space-y-1'}>
                   {items.map((item) => {
                     const Icon = item.icon;
                     const active = activeSection === item.id;
                     return (
                       <button
                         key={item.id}
+                        title={item.label}
                         onClick={() => {
                           onNavigate(item.id);
                           onCloseMobile();
                         }}
-                        className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
-                          active
-                            ? 'bg-sky-50 text-sky-800 font-semibold border border-sky-200'
-                            : 'text-slate-700 hover:bg-slate-50 hover:text-slate-950'
-                        }`}
+                        className={
+                          compact
+                            ? `relative w-10 h-10 flex items-center justify-center rounded-xl transition-colors ${
+                                active
+                                  ? 'bg-sky-50 text-sky-700 border border-sky-200'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
+                              }`
+                            : `w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                                active
+                                  ? 'bg-sky-50 text-sky-800 font-semibold border border-sky-200'
+                                  : 'text-slate-700 hover:bg-slate-50 hover:text-slate-950'
+                              }`
+                        }
                       >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <Icon
-                            className={`w-4 h-4 shrink-0 ${active ? 'text-sky-600' : 'text-slate-500'}`}
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        {item.badge !== undefined && (
-                          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold shrink-0">
-                            {item.badge}
-                          </span>
+                        {compact ? (
+                          <>
+                            <Icon className="w-4 h-4 shrink-0" />
+                            {item.badge !== undefined && (
+                              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
+                                {item.badge}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Icon
+                                className={`w-4 h-4 shrink-0 ${active ? 'text-sky-600' : 'text-slate-500'}`}
+                              />
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {item.badge !== undefined && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold shrink-0">
+                                {item.badge}
+                              </span>
+                            )}
+                          </>
                         )}
                       </button>
                     );
@@ -325,11 +381,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <aside className="hidden lg:block shrink-0 print:hidden">{content}</aside>
+      <aside className="hidden lg:block shrink-0 print:hidden">{renderContent(isCollapsed)}</aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex print:hidden">
           <div className="fixed inset-0 bg-slate-900/40" onClick={onCloseMobile} />
-          <div className="relative z-10 h-full">{content}</div>
+          <div className="relative z-10 h-full">{renderContent(false)}</div>
         </div>
       )}
     </>

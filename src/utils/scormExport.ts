@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { CurriculumChapter, CurriculumLesson, GradeLevel } from '../types/physics';
+import { getLessonMapping } from './curriculumMapping';
 import { escapeHtml } from './mathUtils';
 
 export interface ScormLessonExportInput {
@@ -150,6 +151,33 @@ export async function exportLessonAsScorm12Zip(input: ScormLessonExportInput): P
     .map((s) => `<li>${escapeHtml(s)}</li>`)
     .join('\n');
 
+  const mapping = getLessonMapping(lesson.id);
+  const linkedExps = mapping?.experiments2D ?? [];
+  const linkedSims = mapping?.sims3D ?? [];
+  const linked2dHtml = linkedExps
+    .map(
+      (exp) =>
+        `<li><strong>${escapeHtml(exp.code)}</strong> — ${escapeHtml(exp.title)}</li>`
+    )
+    .join('\n');
+  const linked3dHtml = linkedSims
+    .map(
+      (sim) =>
+        `<li><strong>3D</strong> — ${escapeHtml(sim.title)}</li>`
+    )
+    .join('\n');
+  const linkedSectionHtml =
+    linked2dHtml || linked3dHtml
+      ? `
+    <div class="card">
+      <h2>3. Thí nghiệm 2D &amp; Mô phỏng 3D liên kết</h2>
+      ${linked2dHtml ? `<div style="font-size:13px;font-weight:700;color:#0369a1;margin:6px 0 4px;">Thí nghiệm 2D (${linkedExps.length})</div><ul>${linked2dHtml}</ul>` : ''}
+      ${linked3dHtml ? `<div style="font-size:13px;font-weight:700;color:#4f46e5;margin:10px 0 4px;">Mô phỏng 3D WebGL (${linkedSims.length})</div><ul>${linked3dHtml}</ul>` : ''}
+      <p style="font-size:12px;color:#64748b;margin:8px 0 0;">Mở ứng dụng PHYSICS LAB SMART 2026 để thực hành trực tiếp các thí nghiệm tương tác trên.</p>
+    </div>`
+      : '';
+  const selfEvalStepNumber = linkedSectionHtml ? 4 : 3;
+
   const indexHtml = `<!doctype html>
 <html lang="vi">
 <head>
@@ -188,9 +216,9 @@ export async function exportLessonAsScorm12Zip(input: ScormLessonExportInput): P
       <h2>2. Tóm tắt kiến thức trọng tâm</h2>
       <ul>${summaryHtml || '<li>Ôn tập định luật, công thức SI và điều kiện áp dụng tương ứng.</li>'}</ul>
     </div>
-
+${linkedSectionHtml}
     <div class="card">
-      <h2>3. Tự đánh giá &amp; Ghi nhận hoàn thành về LMS</h2>
+      <h2>${selfEvalStepNumber}. Tự đánh giá &amp; Ghi nhận hoàn thành về LMS</h2>
       <p style="font-size:13px;color:#475569;margin-top:0;">Đánh dấu các mục em đã hoàn thành để cập nhật điểm tiến độ và trạng thái SCORM 1.2.</p>
       <label class="check-item"><input type="checkbox" class="step-chk" /> <span>Đã đọc hiểu mục tiêu và tình huống khởi động của bài học.</span></label>
       <label class="check-item"><input type="checkbox" class="step-chk" /> <span>Đã nắm vững kiến thức trọng tâm và công thức chuẩn SI.</span></label>

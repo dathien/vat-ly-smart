@@ -19,15 +19,23 @@ import { SIMULATIONS_3D } from '../data/simulations3d';
 import { lmsApi } from '../services/lmsApi';
 import { AuthUserProfile } from '../types/lms';
 import { CurriculumLesson, GradeLevel, KnowledgeType, QuestionItem } from '../types/physics';
+import { getLessonMapping } from '../utils/curriculumMapping';
 import { renderLatexToHtml, renderRichContentToHtml } from '../utils/mathUtils';
 import { exportLessonAsScorm12Zip } from '../utils/scormExport';
 
+export interface LessonReturnContext {
+  grade: GradeLevel;
+  lessonId: string;
+  lessonTitle: string;
+}
+
 interface CurriculumPageProps {
   grade: GradeLevel;
+  initialLessonId?: string | null;
   currentAuthUser?: AuthUserProfile | null;
   questions?: QuestionItem[];
-  onOpenExperiment: (expId: string) => void;
-  onOpenSim3D: (simId: string) => void;
+  onOpenExperiment: (expId: string, context?: LessonReturnContext) => void;
+  onOpenSim3D: (simId: string, context?: LessonReturnContext) => void;
 }
 
 const KNOWLEDGE_LABEL: Record<KnowledgeType, string> = {
@@ -58,14 +66,21 @@ const LESSON_TABS: { id: LessonTabId; label: string; icon: React.ComponentType<{
 
 export const CurriculumPage: React.FC<CurriculumPageProps> = ({
   grade,
+  initialLessonId,
   currentAuthUser,
   questions,
   onOpenExperiment,
   onOpenSim3D,
 }) => {
   const [semesterFilter, setSemesterFilter] = useState<'all' | 1 | 2 | 'Chuyên đề'>('all');
-  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(initialLessonId || null);
   const [activeTab, setActiveTab] = useState<LessonTabId>('knowledge');
+
+  React.useEffect(() => {
+    if (initialLessonId) {
+      setSelectedLessonId(initialLessonId);
+    }
+  }, [initialLessonId]);
 
   const curriculum = CURRICULUM_DATA.find((c) => c.grade === grade) || CURRICULUM_DATA[0];
   const allQuestions = questions && questions.length > 0 ? questions : QUESTION_BANK_DATA;
@@ -98,19 +113,37 @@ export const CurriculumPage: React.FC<CurriculumPageProps> = ({
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [reportMsg, setReportMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const lessonExperiments = useMemo(() => {
-    if (!activeLesson) return [];
-    return activeLesson.experimentIds
-      .map((id) => ALL_EXPERIMENTS.find((e) => e.id === id))
-      .filter((e): e is NonNullable<typeof e> => Boolean(e));
-  }, [activeLesson]);
+  const activeMapping = useMemo(
+    () => getLessonMapping(activeLesson?.id),
+    [activeLesson]
+  );
 
-  const lessonSims = useMemo(() => {
-    if (!activeLesson) return [];
-    return activeLesson.sim3dIds
-      .map((id) => SIMULATIONS_3D.find((s) => s.id === id))
-      .filter((s): s is NonNullable<typeof s> => Boolean(s));
-  }, [activeLesson]);
+  const lessonExperiments = activeMapping?.experiments2D || [];
+  const lessonSims = activeMapping?.sims3D || [];
+
+  const visibleTabs = useMemo(
+    () =>
+      LESSON_TABS.filter((t) => {
+        if (t.id === 'lab2d') return lessonExperiments.length > 0;
+        if (t.id === 'sim3d') return lessonSims.length > 0;
+        return true;
+      }),
+    [lessonExperiments.length, lessonSims.length]
+  );
+
+  React.useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab('knowledge');
+    }
+  }, [visibleTabs, activeTab]);
+
+  const lessonReturnContext: LessonReturnContext | undefined = activeLesson
+    ? {
+        grade,
+        lessonId: activeLesson.id,
+        lessonTitle: `${activeLesson.lessonNumber ? `${activeLesson.lessonNumber}: ` : ''}${activeLesson.title}`,
+      }
+    : undefined;
 
   const lessonFormulas = useMemo(() => {
     if (!activeLesson) return [];
@@ -266,9 +299,12 @@ export const CurriculumPage: React.FC<CurriculumPageProps> = ({
                     {activeChapter?.title} · {KNOWLEDGE_LABEL[activeLesson.knowledgeType]}
                   </span>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span>{lessonExperiments.length} thí nghiệm 2D</span>
-                    <span>·</span>
-                    <span>{lessonSims.length} mô phỏng 3D</span>
+                    {lessonExperiments.length > 0 && <span>{lessonExperiments.length} thí nghiệm 2D</span>}
+                    {lessonExperiments.length > 0 && lessonSims.length > 0 && <span>·</span>}
+                    {lessonSims.length > 0 && <span>{lessonSims.length} mô phỏng 3D</span>}
+                    {lessonExperiments.length === 0 && lessonSims.length === 0 && (
+                      <span>Bài học lý thuyết / trực quan</span>
+                    )}
                     {activeChapter && (
                       <button
                         type="button"
@@ -294,9 +330,9 @@ export const CurriculumPage: React.FC<CurriculumPageProps> = ({
                 </h2>
               </div>
 
-              {/* 7 Tabs Navigation */}
+              {/* Adaptive Lesson Tabs (hide empty 2D/3D tabs) */}
               <div className="flex flex-wrap gap-1 px-4 py-2.5 border-b border-slate-200 bg-white">
-                {LESSON_TABS.map((t) => {
+                {visibleTabs.map((t) => {
                   const Icon = t.icon;
                   const active = activeTab === t.id;
                   return (
@@ -362,7 +398,7 @@ export const CurriculumPage: React.FC<CurriculumPageProps> = ({
                             <div className="text-sm font-bold text-slate-900">{exp.title}</div>
                             <p className="text-xs text-slate-600 leading-relaxed">{exp.summary}</p>
                             <button
-                              onClick={() => onOpenExperiment(exp.id)}
+                              onClick={() => onOpenExperiment(exp.id, lessonReturnContext)}
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
                             >
                               <FlaskConical className="w-3.5 h-3.5" /> Mở phòng Thí nghiệm 2D
@@ -391,7 +427,7 @@ export const CurriculumPage: React.FC<CurriculumPageProps> = ({
                             <div className="text-sm font-bold text-slate-900">{sim.title}</div>
                             <p className="text-xs text-slate-600 leading-relaxed">{sim.description}</p>
                             <button
-                              onClick={() => onOpenSim3D(sim.id)}
+                              onClick={() => onOpenSim3D(sim.id, lessonReturnContext)}
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
                             >
                               <Box className="w-3.5 h-3.5" /> Mở không gian 3D

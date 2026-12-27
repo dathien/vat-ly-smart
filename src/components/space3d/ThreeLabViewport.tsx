@@ -5,7 +5,14 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Sim3DDef } from '../../types/physics';
 import { animateExtra3DSubject, buildExtra3DSubject } from './extraBuilders';
 
-export type CameraViewMode = 'perspective' | 'front' | 'top' | 'zoomIn' | 'zoomOut' | 'resetView';
+export type CameraViewMode = 'perspective' | 'front' | 'side' | 'top' | 'zoomIn' | 'zoomOut' | 'resetView';
+
+export interface SceneOverlayOptions {
+  grid: boolean;
+  axes: boolean;
+  vectors: boolean;
+  trajectory: boolean;
+}
 
 export interface CameraCommand {
   mode: CameraViewMode;
@@ -33,6 +40,8 @@ interface ThreeLabViewportProps {
   isPlaying: boolean;
   simSpeed: number;
   resetSeq: number;
+  theme?: 'light' | 'dark';
+  overlays?: SceneOverlayOptions;
   cameraCommand: CameraCommand | null;
   snapshotReq: number;
   onWebGLContextError?: (msg: string) => void;
@@ -85,37 +94,66 @@ export function computeProjectileKinematics(params: Record<string, number>) {
   return { v0, angleDeg, alpha, h0, g, vx0, vy0, tFlight, tPeak, xPeak, hMax, range };
 }
 
-function createLabFloorTexture(): THREE.CanvasTexture {
+function createLabFloorTexture(theme: 'light' | 'dark' = 'light'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, 512, 512);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i <= 512; i += 64) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i, 512);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, i);
-      ctx.lineTo(512, i);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-    ctx.lineWidth = 1;
-    for (let i = 32; i < 512; i += 64) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i, 512);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, i);
-      ctx.lineTo(512, i);
-      ctx.stroke();
+    if (theme === 'light') {
+      ctx.fillStyle = '#edf2f7';
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.strokeStyle = 'rgba(2, 132, 199, 0.22)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i <= 512; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 512);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(512, i);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.14)';
+      ctx.lineWidth = 1;
+      for (let i = 32; i < 512; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 512);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(512, i);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i <= 512; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 512);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(512, i);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      for (let i = 32; i < 512; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 512);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(512, i);
+        ctx.stroke();
+      }
     }
   }
   const tex = new THREE.CanvasTexture(c);
@@ -150,7 +188,7 @@ function disposeObjectTree(root: THREE.Object3D) {
 function computeFittedCameraPose(
   camera: THREE.PerspectiveCamera,
   subjectGroup: THREE.Group,
-  mode: 'perspective' | 'front' | 'top'
+  mode: 'perspective' | 'front' | 'side' | 'top'
 ): { pos: THREE.Vector3; target: THREE.Vector3; distance: number } {
   subjectGroup.updateMatrixWorld(true);
   _box.setFromObject(subjectGroup);
@@ -184,6 +222,8 @@ function computeFittedCameraPose(
   if (mode === 'top') {
     distV = (safeD / 2) / Math.tan(fovRad / 2);
     distH = (safeW / 2) / Math.tan(hFov / 2);
+  } else if (mode === 'side') {
+    distH = (safeD / 2) / Math.tan(hFov / 2);
   }
   const baseDist = Math.max(distV, distH, Math.max(safeW, safeH, safeD) * 0.65) * 1.48;
   const distance = Math.max(5.5, Math.min(180, baseDist + safeD * 0.35));
@@ -192,6 +232,8 @@ function computeFittedCameraPose(
   const pos = new THREE.Vector3();
   if (mode === 'front') {
     pos.set(target.x, Math.max(target.y + safeH * 0.08, 1.5), target.z + distance);
+  } else if (mode === 'side') {
+    pos.set(target.x + distance, Math.max(target.y + safeH * 0.1, 1.5), target.z);
   } else if (mode === 'top') {
     pos.set(target.x, Math.max(target.y + distance, 6), target.z + Math.max(0.6, distance * 0.08));
   } else {
@@ -221,6 +263,8 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
   isPlaying,
   simSpeed,
   resetSeq,
+  theme = 'light',
+  overlays = { grid: true, axes: true, vectors: true, trajectory: true },
   cameraCommand,
   snapshotReq,
   onWebGLContextError,
@@ -232,14 +276,17 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
   onErrorRef.current = onWebGLContextError;
   onMetricsRef.current = onMetrics;
 
-  const latestRef = useRef({ sim, params, isPlaying, simSpeed });
-  latestRef.current = { sim, params, isPlaying, simSpeed };
+  const latestRef = useRef({ sim, params, isPlaying, simSpeed, theme, overlays });
+  latestRef.current = { sim, params, isPlaying, simSpeed, theme, overlays };
 
   const sceneRefs = useRef<{
     renderer?: THREE.WebGLRenderer;
     scene?: THREE.Scene;
     camera?: THREE.PerspectiveCamera;
     controls?: OrbitControls;
+    floor?: THREE.Mesh;
+    floorTexLight?: THREE.CanvasTexture;
+    floorTexDark?: THREE.CanvasTexture;
     subjectGroup?: THREE.Group;
     animState: Record<string, any>;
     isSoftwareGl: boolean;
@@ -376,8 +423,10 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
     renderer.domElement.addEventListener('gesturechange', handleSafariGesture, { passive: false });
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b1324);
-    scene.fog = new THREE.FogExp2(0x0b1324, 0.008);
+    const initTheme = latestRef.current.theme;
+    const bgHex = initTheme === 'light' ? 0xeaf0f6 : 0x0b1324;
+    scene.background = new THREE.Color(bgHex);
+    scene.fog = new THREE.FogExp2(bgHex, initTheme === 'light' ? 0.005 : 0.008);
 
     // Safe environment generation: never abort scene init if PMREMGenerator fails
     let envTex: THREE.Texture | null = null;
@@ -410,13 +459,13 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
     });
 
     // Reliable 4-point Studio Lighting (visible even without environment map)
-    const ambient = new THREE.AmbientLight(0xe2e8f0, 0.65);
+    const ambient = new THREE.AmbientLight(0xf1f5f9, 0.72);
     scene.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0xbae6fd, 0x334155, 1.0);
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x475569, 1.05);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.85);
+    const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.85);
     keyLight.position.set(14, 22, 16);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -428,20 +477,28 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0x7dd3fc, 0.95);
+    const fillLight = new THREE.DirectionalLight(0x7dd3fc, 0.9);
     fillLight.position.set(-14, 10, -10);
     scene.add(fillLight);
 
-    // Wide Metric Lab Floor Plane
-    const floorTex = createLabFloorTexture();
-    floorTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    // Dual-theme Metric Lab Floor Plane
+    const floorTexLight = createLabFloorTexture('light');
+    const floorTexDark = createLabFloorTexture('dark');
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    floorTexLight.anisotropy = maxAniso;
+    floorTexDark.anisotropy = maxAniso;
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(160, 160),
-      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.82, metalness: 0.08 })
+      new THREE.MeshStandardMaterial({
+        map: initTheme === 'light' ? floorTexLight : floorTexDark,
+        roughness: 0.85,
+        metalness: 0.06,
+      })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = 0;
     floor.receiveShadow = true;
+    floor.visible = latestRef.current.overlays.grid;
     scene.add(floor);
 
     const subjectGroup = new THREE.Group();
@@ -451,6 +508,9 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
     sceneRefs.current.scene = scene;
     sceneRefs.current.camera = camera;
     sceneRefs.current.controls = controls;
+    sceneRefs.current.floor = floor;
+    sceneRefs.current.floorTexLight = floorTexLight;
+    sceneRefs.current.floorTexDark = floorTexDark;
     sceneRefs.current.subjectGroup = subjectGroup;
 
     // Build initial subject right away (guarantees zero empty frame on first mount)
@@ -562,13 +622,38 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
       controls.dispose();
       disposeObjectTree(scene);
       if (envTex) envTex.dispose();
-      floorTex.dispose();
+      floorTexLight.dispose();
+      floorTexDark.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
     };
   }, []);
+
+  // Dynamically update light/dark studio theme without recreating renderer
+  useEffect(() => {
+    const { scene, floor, floorTexLight, floorTexDark } = sceneRefs.current;
+    if (!scene || !floor) return;
+    const bgHex = theme === 'light' ? 0xeaf0f6 : 0x0b1324;
+    scene.background = new THREE.Color(bgHex);
+    scene.fog = new THREE.FogExp2(bgHex, theme === 'light' ? 0.005 : 0.008);
+    const mat = floor.material as THREE.MeshStandardMaterial;
+    const targetTex = theme === 'light' ? floorTexLight : floorTexDark;
+    if (targetTex && mat.map !== targetTex) {
+      mat.map = targetTex;
+      mat.needsUpdate = true;
+    }
+  }, [theme]);
+
+  // Dynamically toggle grid, axes, vectors, trajectory
+  useEffect(() => {
+    const { floor, animState } = sceneRefs.current;
+    if (floor) floor.visible = overlays.grid;
+    if (animState.axisGroup) animState.axisGroup.visible = overlays.axes;
+    if (animState.trajectoryGroup) animState.trajectoryGroup.visible = overlays.trajectory;
+    if (animState.vectorsGroup) animState.vectorsGroup.visible = overlays.vectors;
+  }, [overlays, sim.id, resetSeq]);
 
   // Rebuild subject when sim.id changes or Reset Experiment is clicked
   const mountedSimRef = useRef<string | null>(null);
@@ -605,6 +690,11 @@ export const ThreeLabViewport: React.FC<ThreeLabViewportProps> = ({
     // Evaluate immediately at t = 0 so every object & InstancedMesh renders properly before Play
     const metrics = animate3DSubject(sim.id, params, 0, state);
     onMetricsRef.current?.(metrics);
+
+    // Apply current overlay visibility flags to rebuilt subject
+    if (state.axisGroup) state.axisGroup.visible = latestRef.current.overlays.axes;
+    if (state.trajectoryGroup) state.trajectoryGroup.visible = latestRef.current.overlays.trajectory;
+    if (state.vectorsGroup) state.vectorsGroup.visible = latestRef.current.overlays.vectors;
 
     // Only auto-fit camera when switching simulation (Reset Experiment preserves user's view)
     if (simChanged) {
@@ -791,13 +881,20 @@ function buildProjectile3D(params: Record<string, number>, group: THREE.Group, s
   const vecVy = makeVectorArrow(0x34d399, 0.038, 0.11, 0.25);
   const vecG = makeVectorArrow(0xf87171, 0.038, 0.11, 0.25);
 
-  group.add(
-    axisX, axisY, axisZ, coneX, coneY, coneZ, ticksGroup,
-    pad, pillar, barrelPivot, ball,
-    expectedLine, trailLine, peakMarker, peakDrop, landMarker,
-    vecV, vecVx, vecVy, vecG
-  );
+  const axisGroup = new THREE.Group();
+  axisGroup.add(axisX, axisY, axisZ, coneX, coneY, coneZ, ticksGroup);
 
+  const trajectoryGroup = new THREE.Group();
+  trajectoryGroup.add(expectedLine, trailLine, peakMarker, peakDrop, landMarker);
+
+  const vectorsGroup = new THREE.Group();
+  vectorsGroup.add(vecV, vecVx, vecVy, vecG);
+
+  group.add(pad, pillar, barrelPivot, ball, axisGroup, trajectoryGroup, vectorsGroup);
+
+  state.axisGroup = axisGroup;
+  state.trajectoryGroup = trajectoryGroup;
+  state.vectorsGroup = vectorsGroup;
   state.axisX = axisX;
   state.coneX = coneX;
   state.axisY = axisY;

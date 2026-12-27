@@ -40,6 +40,8 @@ interface OfflineManagerPageProps {
   onVerifyConnection: () => Promise<boolean>;
   onSyncPhaseChange: (phase: 'idle' | 'syncing' | 'success' | 'error', note?: string) => void;
   onAfterSyncSuccess?: () => void;
+  onCheckUpdate?: () => Promise<boolean | void> | void;
+  checkingUpdate?: boolean;
 }
 
 export const OfflineManagerPage: React.FC<OfflineManagerPageProps> = ({
@@ -48,6 +50,8 @@ export const OfflineManagerPage: React.FC<OfflineManagerPageProps> = ({
   onVerifyConnection,
   onSyncPhaseChange,
   onAfterSyncSuccess,
+  onCheckUpdate,
+  checkingUpdate = false,
 }) => {
   const catalog = useMemo(() => getOfflinePackCatalog(), []);
   const [downloadedPacks, setDownloadedPacks] = useState<Record<string, OfflinePackRecord>>({});
@@ -235,6 +239,27 @@ export const OfflineManagerPage: React.FC<OfflineManagerPageProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${checkingNet ? 'animate-spin' : ''}`} />
             Kiểm tra mạng
           </button>
+          {onCheckUpdate && (
+            <button
+              type="button"
+              disabled={checkingUpdate || !isOnline}
+              onClick={() => {
+                setFeedback(null);
+                void Promise.resolve(onCheckUpdate()).then((found) => {
+                  if (found === false) {
+                    setFeedback({
+                      type: 'ok',
+                      text: 'Ứng dụng đang ở phiên bản mới nhất trên thiết bị.',
+                    });
+                  }
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 disabled:opacity-50 text-sky-800 text-xs font-semibold"
+            >
+              <Download className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-pulse' : ''}`} />
+              {checkingUpdate ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật'}
+            </button>
+          )}
         </div>
       </div>
 

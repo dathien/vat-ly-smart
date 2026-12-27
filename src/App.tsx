@@ -6,7 +6,7 @@ import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'reac
 import { CloudUpload, RefreshCw, X } from 'lucide-react';
 import { AssessmentSuite } from './components/assessment/AssessmentSuite';
 import { OnlineExamRoom } from './components/assessment/OnlineExamRoom';
-import { CurriculumPage } from './components/CurriculumPage';
+import { CurriculumPage, LessonReturnContext } from './components/CurriculumPage';
 import { HomePage } from './components/HomePage';
 import { LabHubPage } from './components/lab/LabHubPage';
 import { Footer } from './components/layout/Footer';
@@ -106,6 +106,19 @@ const STUDENT_ONLY_SECTIONS: NavSectionId[] = [
   'student-notifications',
 ];
 
+const WORKSPACE_SECTIONS: NavSectionId[] = [
+  'space-3d',
+  'lab-hub',
+  'circuit-studio',
+  'electric-field',
+  'optical-bench',
+  'power-grid',
+  'measurement-lab',
+  'oscilloscope',
+  'sensor-lab',
+  'video-tracker',
+];
+
 export default function App() {
   const {
     isOnline,
@@ -114,7 +127,15 @@ export default function App() {
     verifyConnection,
     setSyncResult,
   } = useConnectivity();
-  const { needRefresh, updating, applyUpdate, dismissUpdate } = usePWAUpdate();
+  const {
+    needRefresh,
+    updating,
+    updateError,
+    checking,
+    applyUpdate,
+    checkForUpdates,
+    dismissUpdate,
+  } = usePWAUpdate();
   const [dismissedPendingToast, setDismissedPendingToast] = useState(false);
 
   const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
@@ -124,9 +145,22 @@ export default function App() {
 
   const [activeSection, setActiveSection] = useState<NavSectionId>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    loadStored<boolean>('pls_sidebar_collapsed', false)
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('pls_sidebar_collapsed', JSON.stringify(sidebarCollapsed));
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarCollapsed]);
 
   const [pendingExpId, setPendingExpId] = useState<string | null>(null);
   const [pendingSim3dId, setPendingSim3dId] = useState<string | null>(null);
+  const [returnLessonCtx, setReturnLessonCtx] = useState<LessonReturnContext | null>(null);
+  const [pendingLessonId, setPendingLessonId] = useState<string | null>(null);
   const [activeExamAssignmentId, setActiveExamAssignmentId] = useState<string | null>(null);
   const [activeReviewAttemptId, setActiveReviewAttemptId] = useState<string | null>(null);
 
@@ -357,9 +391,16 @@ export default function App() {
     }
     if (target !== 'lab-hub') setPendingExpId(null);
     if (target !== 'space-3d') setPendingSim3dId(null);
+    if (target !== 'lab-hub' && target !== 'space-3d') setReturnLessonCtx(null);
+    if (target !== 'grade-10' && target !== 'grade-11' && target !== 'grade-12') {
+      setPendingLessonId(null);
+    }
     if (target !== 'student-exam-room') {
       setActiveExamAssignmentId(null);
       setActiveReviewAttemptId(null);
+    }
+    if (WORKSPACE_SECTIONS.includes(target)) {
+      setSidebarCollapsed(true);
     }
     setActiveSection(target);
   };
@@ -390,14 +431,28 @@ export default function App() {
     setActiveSection('home');
   };
 
-  const handleOpenExperiment = (expId: string) => {
+  const handleOpenExperiment = (expId: string, context?: LessonReturnContext) => {
     setPendingExpId(expId);
+    setReturnLessonCtx(context ?? null);
+    setSidebarCollapsed(true);
     setActiveSection('lab-hub');
   };
 
-  const handleOpenSim3D = (simId: string) => {
+  const handleOpenSim3D = (simId: string, context?: LessonReturnContext) => {
     setPendingSim3dId(simId);
+    setReturnLessonCtx(context ?? null);
+    setSidebarCollapsed(true);
     setActiveSection('space-3d');
+  };
+
+  const handleReturnToLesson = (ctx: LessonReturnContext) => {
+    setPendingLessonId(ctx.lessonId);
+    setReturnLessonCtx(null);
+    setPendingExpId(null);
+    setPendingSim3dId(null);
+    const target: NavSectionId =
+      ctx.grade === 10 ? 'grade-10' : ctx.grade === 11 ? 'grade-11' : 'grade-12';
+    setActiveSection(target);
   };
 
   const handleEnterExamRoom = (assignmentId: string, reviewAttemptId?: string) => {
@@ -434,6 +489,7 @@ export default function App() {
         return (
           <CurriculumPage
             grade={10}
+            initialLessonId={pendingLessonId}
             currentAuthUser={authUser}
             questions={questions}
             onOpenExperiment={handleOpenExperiment}
@@ -444,6 +500,7 @@ export default function App() {
         return (
           <CurriculumPage
             grade={11}
+            initialLessonId={pendingLessonId}
             currentAuthUser={authUser}
             questions={questions}
             onOpenExperiment={handleOpenExperiment}
@@ -454,6 +511,7 @@ export default function App() {
         return (
           <CurriculumPage
             grade={12}
+            initialLessonId={pendingLessonId}
             currentAuthUser={authUser}
             questions={questions}
             onOpenExperiment={handleOpenExperiment}
@@ -466,6 +524,8 @@ export default function App() {
             role={compatUserAccount.role}
             initialExperimentId={pendingExpId}
             onClearInitial={() => setPendingExpId(null)}
+            returnLesson={returnLessonCtx}
+            onReturnToLesson={handleReturnToLesson}
             onSaveSnapshot={(snap) => setSnapshots((prev) => [snap, ...prev.slice(0, 29)])}
             completedIds={completedLabIds}
           />
@@ -481,7 +541,10 @@ export default function App() {
           >
             <Space3DPage
               initialSimId={pendingSim3dId}
+              returnLesson={returnLessonCtx}
+              onReturnToLesson={handleReturnToLesson}
               onOpen2DFallback={() => setActiveSection('lab-hub')}
+              onToggleMainSidebar={setSidebarCollapsed}
             />
           </Suspense>
         );
@@ -654,6 +717,8 @@ export default function App() {
             onVerifyConnection={verifyConnection}
             onSyncPhaseChange={setSyncResult}
             onAfterSyncSuccess={() => void refreshLmsData(authUser)}
+            onCheckUpdate={checkForUpdates}
+            checkingUpdate={checking}
           />
         );
       case 'user-guide':
@@ -679,6 +744,8 @@ export default function App() {
 
   void snapshots;
 
+  const isWideWorkspace = WORKSPACE_SECTIONS.includes(activeSection);
+
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
@@ -689,6 +756,8 @@ export default function App() {
         onNavigate={safeNavigate}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        isCollapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-screen">
@@ -702,18 +771,30 @@ export default function App() {
           onOpenSim3D={handleOpenSim3D}
         />
 
-        <main className="flex-1 px-4 sm:px-6 py-5 max-w-[1440px] w-full mx-auto flex flex-col justify-between print:hidden">
+        <main
+          className={`flex-1 px-4 sm:px-6 py-4 w-full mx-auto flex flex-col justify-between print:hidden ${
+            isWideWorkspace ? 'max-w-[1680px]' : 'max-w-[1440px]'
+          }`}
+        >
           <div className="flex-1">{renderSection()}</div>
           <Footer />
         </main>
       </div>
 
       {/* Thông báo có phiên bản mới (chỉ cập nhật khi người dùng chọn, không xóa dữ liệu IndexedDB) */}
-      {needRefresh && (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-white border border-sky-300 rounded-2xl shadow-xl p-4 space-y-2.5 print:hidden">
+      {(needRefresh || updateError) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-4 right-4 z-[70] pointer-events-auto max-w-sm bg-white border rounded-2xl shadow-xl p-4 space-y-2.5 print:hidden ${
+            updateError ? 'border-rose-300' : 'border-sky-300'
+          }`}
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="text-xs font-bold text-slate-900">
-              Đã có phiên bản mới của PHYSICS LAB SMART 2026
+              {updateError
+                ? 'Không thể cập nhật phiên bản mới'
+                : 'Đã có phiên bản mới của PHYSICS LAB SMART 2026'}
             </div>
             <button
               type="button"
@@ -724,18 +805,19 @@ export default function App() {
               <X className="w-4 h-4" />
             </button>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Cập nhật sẽ làm mới giao diện và tài nguyên mà không xóa các bài thực hành chưa đồng bộ trên thiết bị.
+          <p className={`text-xs leading-relaxed ${updateError ? 'text-rose-700' : 'text-slate-600'}`}>
+            {updateError ||
+              'Cập nhật sẽ làm mới giao diện và tài nguyên mà không xóa các bài thực hành chưa đồng bộ trên thiết bị.'}
           </p>
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={updating}
               onClick={() => void applyUpdate()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-semibold"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${updating ? 'animate-spin' : ''}`} />
-              {updating ? 'Đang cập nhật...' : 'Cập nhật ngay'}
+              {updating ? 'Đang cập nhật...' : updateError ? 'Thử lại' : 'Cập nhật ngay'}
             </button>
             <button
               type="button"
@@ -750,6 +832,7 @@ export default function App() {
 
       {/* Nhắc nhẹ khi có mạng trở lại và còn dữ liệu thực hành chưa đồng bộ */}
       {!needRefresh &&
+        !updateError &&
         isOnline &&
         pendingSyncCount > 0 &&
         !dismissedPendingToast &&

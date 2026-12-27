@@ -1,13 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { FlaskConical, Play, Search } from 'lucide-react';
+import { ArrowLeft, FlaskConical, Play, Search } from 'lucide-react';
 import { ALL_EXPERIMENTS, LAB_CATEGORIES } from '../../data/experiments';
 import { ExperimentDef, LabCategory, SavedLabSnapshot, UserRole } from '../../types/physics';
+import type { LessonReturnContext } from '../CurriculumPage';
 import { ExperimentWorkbench } from './ExperimentWorkbench';
 
 interface LabHubPageProps {
   role: UserRole;
   initialExperimentId?: string | null;
   onClearInitial?: () => void;
+  returnLesson?: LessonReturnContext | null;
+  onReturnToLesson?: (ctx: LessonReturnContext) => void;
   onSaveSnapshot: (snap: SavedLabSnapshot) => void;
   onMarkCompleted?: (expId: string) => void;
   completedIds?: string[];
@@ -17,6 +20,8 @@ export const LabHubPage: React.FC<LabHubPageProps> = ({
   role,
   initialExperimentId,
   onClearInitial,
+  returnLesson,
+  onReturnToLesson,
   onSaveSnapshot,
   onMarkCompleted,
   completedIds = [],
@@ -53,16 +58,33 @@ export const LabHubPage: React.FC<LabHubPageProps> = ({
 
   if (activeExperiment) {
     return (
-      <ExperimentWorkbench
-        experiment={activeExperiment}
-        role={role}
-        onBack={() => {
-          setActiveExpId(null);
-          onClearInitial?.();
-        }}
-        onSaveSnapshot={onSaveSnapshot}
-        onMarkCompleted={onMarkCompleted}
-      />
+      <div className="space-y-3">
+        {returnLesson && onReturnToLesson && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-50 border border-sky-200 rounded-xl px-3.5 py-2">
+            <button
+              type="button"
+              onClick={() => onReturnToLesson(returnLesson)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-800 hover:text-sky-950"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Quay về bài học: Vật lý {returnLesson.grade} · {returnLesson.lessonTitle}
+            </button>
+            <span className="text-[11px] font-mono-tabular text-sky-700">
+              {activeExperiment.code}
+            </span>
+          </div>
+        )}
+        <ExperimentWorkbench
+          experiment={activeExperiment}
+          role={role}
+          onBack={() => {
+            setActiveExpId(null);
+            onClearInitial?.();
+          }}
+          onSaveSnapshot={onSaveSnapshot}
+          onMarkCompleted={onMarkCompleted}
+        />
+      </div>
     );
   }
 
