@@ -128,13 +128,15 @@ export default function App() {
     setSyncResult,
   } = useConnectivity();
   const {
-    needRefresh,
+    phase: pwaPhase,
     updating,
-    updateError,
+    errorMessage: pwaErrorMessage,
     checking,
     applyUpdate,
+    retryUpdate,
     checkForUpdates,
-    dismissUpdate,
+    deferUpdate,
+    dismissSuccess,
   } = usePWAUpdate();
   const [dismissedPendingToast, setDismissedPendingToast] = useState(false);
 
@@ -781,58 +783,98 @@ export default function App() {
         </main>
       </div>
 
-      {/* Thông báo có phiên bản mới (chỉ cập nhật khi người dùng chọn, không xóa dữ liệu IndexedDB) */}
-      {(needRefresh || updateError) && (
+      {/* Thông báo cập nhật PWA thống nhất (không che khuất vùng thực hành, không chồng lấp popup) */}
+      {(pwaPhase === 'available' ||
+        pwaPhase === 'saving' ||
+        pwaPhase === 'activating' ||
+        pwaPhase === 'reloading' ||
+        pwaPhase === 'success' ||
+        pwaPhase === 'offline' ||
+        pwaPhase === 'error') && (
         <div
           role="status"
           aria-live="polite"
           className={`fixed bottom-4 right-4 z-[70] pointer-events-auto max-w-sm bg-white border rounded-2xl shadow-xl p-4 space-y-2.5 print:hidden ${
-            updateError ? 'border-rose-300' : 'border-sky-300'
+            pwaPhase === 'error'
+              ? 'border-rose-300'
+              : pwaPhase === 'offline'
+              ? 'border-amber-300'
+              : pwaPhase === 'success'
+              ? 'border-emerald-300'
+              : 'border-sky-300'
           }`}
         >
           <div className="flex items-start justify-between gap-2">
             <div className="text-xs font-bold text-slate-900">
-              {updateError
-                ? 'Không thể cập nhật phiên bản mới'
-                : 'Đã có phiên bản mới của PHYSICS LAB SMART 2026'}
+              {pwaPhase === 'available' && 'Có phiên bản mới'}
+              {(pwaPhase === 'saving' || pwaPhase === 'activating' || pwaPhase === 'reloading') &&
+                'Đang cập nhật'}
+              {pwaPhase === 'success' && 'Cập nhật thành công'}
+              {(pwaPhase === 'offline' || pwaPhase === 'error') && 'Chưa thể cập nhật'}
             </div>
-            <button
-              type="button"
-              onClick={dismissUpdate}
-              className="p-0.5 text-slate-400 hover:text-slate-700"
-              aria-label="Đóng thông báo cập nhật"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!updating && (
+              <button
+                type="button"
+                onClick={pwaPhase === 'success' ? dismissSuccess : deferUpdate}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+                aria-label="Đóng thông báo cập nhật"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
-          <p className={`text-xs leading-relaxed ${updateError ? 'text-rose-700' : 'text-slate-600'}`}>
-            {updateError ||
-              'Cập nhật sẽ làm mới giao diện và tài nguyên mà không xóa các bài thực hành chưa đồng bộ trên thiết bị.'}
+
+          <p
+            className={`text-xs leading-relaxed ${
+              pwaPhase === 'error'
+                ? 'text-rose-700'
+                : pwaPhase === 'offline'
+                ? 'text-amber-800'
+                : pwaPhase === 'success'
+                ? 'text-emerald-800'
+                : 'text-slate-600'
+            }`}
+          >
+            {pwaPhase === 'available' &&
+              'Phiên bản mới đã sẵn sàng. Cập nhật không làm mất dữ liệu đã lưu.'}
+            {(pwaPhase === 'saving' || pwaPhase === 'activating' || pwaPhase === 'reloading') &&
+              'Đang lưu dữ liệu và kích hoạt phiên bản mới. Vui lòng chờ.'}
+            {pwaPhase === 'success' && 'Ứng dụng đã được cập nhật lên phiên bản mới.'}
+            {pwaPhase === 'offline' &&
+              (pwaErrorMessage ||
+                'Không thể cập nhật do mất kết nối mạng. Phiên bản hiện tại vẫn có thể sử dụng.')}
+            {pwaPhase === 'error' &&
+              (pwaErrorMessage ||
+                'Không thể hoàn tất cập nhật. Phiên bản hiện tại vẫn có thể sử dụng.')}
           </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={updating}
-              onClick={() => void applyUpdate()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-semibold"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${updating ? 'animate-spin' : ''}`} />
-              {updating ? 'Đang cập nhật...' : updateError ? 'Thử lại' : 'Cập nhật ngay'}
-            </button>
-            <button
-              type="button"
-              onClick={dismissUpdate}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-medium"
-            >
-              Để sau
-            </button>
-          </div>
+
+          {(pwaPhase === 'available' || pwaPhase === 'offline' || pwaPhase === 'error') && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={updating}
+                onClick={() =>
+                  void (pwaPhase === 'available' ? applyUpdate() : retryUpdate())
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-semibold"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${updating ? 'animate-spin' : ''}`} />
+                {pwaPhase === 'available' ? 'Cập nhật ngay' : 'Thử lại'}
+              </button>
+              <button
+                type="button"
+                onClick={deferUpdate}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-medium"
+              >
+                Để sau
+              </button>
+            </div>
+          )}
         </div>
       )}
 
       {/* Nhắc nhẹ khi có mạng trở lại và còn dữ liệu thực hành chưa đồng bộ */}
-      {!needRefresh &&
-        !updateError &&
+      {(pwaPhase === 'idle' || pwaPhase === 'deferred' || pwaPhase === 'checking') &&
         isOnline &&
         pendingSyncCount > 0 &&
         !dismissedPendingToast &&

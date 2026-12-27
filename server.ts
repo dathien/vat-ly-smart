@@ -1712,8 +1712,28 @@ async function createServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    const noStoreFiles = new Set(['/sw.js', '/registerSW.js', '/version.json', '/manifest.webmanifest', '/index.html']);
+    app.use((req, res, next) => {
+      if (noStoreFiles.has(req.path)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        if (req.path === '/sw.js') {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Service-Worker-Allowed', '/');
+        } else if (req.path === '/manifest.webmanifest') {
+          res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+        }
+      } else if (req.path.startsWith('/assets/')) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+      next();
+    });
+    app.use(express.static(distDir, { index: 'index.html' }));
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/assets/') || req.path.endsWith('.js') || req.path.endsWith('.css')) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

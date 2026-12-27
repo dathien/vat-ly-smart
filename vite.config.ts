@@ -1,16 +1,63 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
-import { defineConfig } from 'vite';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf-8')) as {
+  version: string;
+};
+
+function resolveBuildId(): { version: string; buildId: string; builtAt: string } {
+  const version = pkg.version || '0.0.0';
+  const builtAt = new Date().toISOString();
+  const commit =
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    process.env.GITHUB_SHA ||
+    process.env.BUILD_ID ||
+    '';
+  const shortCommit = commit ? commit.slice(0, 12) : '';
+  const buildHash = shortCommit || crypto.createHash('sha256').update(`${version}-${builtAt}`).digest('hex').slice(0, 12);
   return {
+    version,
+    buildId: `${version}-${buildHash}`,
+    builtAt,
+  };
+}
+
+function versionManifestPlugin(meta: { version: string; buildId: string; builtAt: string }): Plugin {
+  return {
+    name: 'pls-version-manifest',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify(meta, null, 2),
+      });
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => {
+  const buildMeta = resolveBuildId();
+  const isProd = mode === 'production';
+
+  return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(isProd ? buildMeta.buildId : `dev-${pkg.version || '0.0.0'}`),
+      __APP_VERSION__: JSON.stringify(buildMeta.version),
+      __APP_BUILT_AT__: JSON.stringify(isProd ? buildMeta.builtAt : ''),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      versionManifestPlugin(buildMeta),
       VitePWA({
         registerType: 'prompt',
+        injectRegister: false,
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -56,14 +103,25 @@ export default defineConfig(() => {
         },
         workbox: {
           cleanupOutdatedCaches: true,
+          clientsClaim: false,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/version.json', '**/sw.js', '**/registerSW.js'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/offline\.html$/],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/offline\.html$/,
+            /^\/sw\.js$/,
+            /^\/workbox-.*\.js$/,
+            /^\/registerSW\.js$/,
+            /^\/manifest\.webmanifest$/,
+            /^\/version\.json$/,
+            /^\/assets\//,
+          ],
           runtimeCaching: [
-            // TUYỆT ĐỐI KHÔNG CACHE API nội bộ, Firebase Auth, Cloud Firestore hoặc đáp án bảo mật
+            // Luôn lấy mới các tệp điều phối phiên bản và API nội bộ / Firebase
             {
-              urlPattern: /^\/api\/.*/i,
+              urlPattern: /^\/(api\/.*|version\.json|sw\.js|registerSW\.js|manifest\.webmanifest)$/i,
               handler: 'NetworkOnly',
             },
             {
@@ -120,8 +178,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
     ],

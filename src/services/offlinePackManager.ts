@@ -31,8 +31,6 @@ export interface OfflinePackDescriptor {
 }
 
 const CORE_SHELL_URLS = [
-  '/',
-  '/index.html',
   '/offline.html',
   '/icon.svg',
   '/pwa-192x192.png',
