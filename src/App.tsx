@@ -479,7 +479,10 @@ export default function App() {
               </div>
             }
           >
-            <Space3DPage initialSimId={pendingSim3dId} />
+            <Space3DPage
+              initialSimId={pendingSim3dId}
+              onOpen2DFallback={() => setActiveSection('lab-hub')}
+            />
           </Suspense>
         );
       case 'circuit-studio':
