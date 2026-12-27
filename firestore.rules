@@ -414,10 +414,8 @@ service cloud.firestore {
           isSuperAdmin() ||
           (
             isOwner(uid)
-            && (
-              (incoming().role == 'STUDENT' && incoming().status == 'active') ||
-              (incoming().role == 'TEACHER' && incoming().status == 'pending_teacher')
-            )
+            && incoming().role == 'TEACHER'
+            && incoming().status == 'pending_teacher'
           )
         );
       allow update: if isSignedIn() && isValidId(uid) && isValidUserAccount(incoming(), uid)
@@ -467,18 +465,13 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(uid) && isValidStudentProfile(incoming(), uid)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isSuperAdmin() || (isOwner(uid) && incoming().status == 'active') || (isActiveTeacher() && incoming().teacherId == request.auth.uid));
+        && (isSuperAdmin() || (isActiveTeacher() && incoming().teacherId == request.auth.uid));
       allow update: if isSignedIn() && isValidId(uid) && isValidStudentProfile(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           isSuperAdmin() ||
-          (
-            isOwner(uid)
-            && existing().status != 'locked'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'grade', 'updatedAt'])
-          ) ||
           (
             isActiveTeacher()
             && existing().teacherId == request.auth.uid

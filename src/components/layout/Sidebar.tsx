@@ -230,7 +230,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [
         {
           id: 'account',
-          label: normalizedRole === 'visitor' ? 'Đăng nhập / Đăng ký' : 'Tài khoản & Bảo mật',
+          label: normalizedRole === 'visitor' ? 'Đăng nhập' : 'Tài khoản & Bảo mật',
           icon: ShieldCheck,
           roles: ['teacher', 'student', 'visitor'],
         },

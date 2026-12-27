@@ -16,7 +16,11 @@ import type {
 } from './src/types/lms.ts';
 import {
   BOOTSTRAP_ADMIN_EMAIL,
+  checkStudentLoginRateLimit,
+  clearStudentLoginFailures,
+  generateSecureStudentCode,
   hashPassword,
+  recordStudentLoginFailure,
   signSessionToken,
   verifyFirebaseIdToken,
   verifyPassword,
@@ -27,19 +31,58 @@ import {
   gradeStudentAttempt,
   stripAnswerKeysForStudent,
 } from './server/grading.ts';
-import { lmsStore, MASTER_TEACHER_UID } from './server/store.ts';
+import { lmsStore, MASTER_TEACHER_UID, type LmsDatabaseState } from './server/store.ts';
+import {
+  isWeakOrGuessableCode,
+  normalizeDisplayName,
+  normalizeStudentCode,
+  normalizeStudentNameForAuth,
+} from './src/utils/studentIdentity.ts';
 
 interface AuthedRequest extends Request {
   user?: AuthUserProfile;
 }
 
-function generateTempPassword(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  let out = 'VL@';
-  for (let i = 0; i < 6; i++) {
-    out += chars[crypto.randomInt(0, chars.length)];
+function getClientIp(req: Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return req.socket?.remoteAddress || req.ip || 'unknown';
+}
+
+function isStudentCodeTaken(db: LmsDatabaseState, normCode: string, excludeUid?: string): boolean {
+  if (!normCode) return false;
+  const inStudents = db.students.some(
+    (s) => s.uid !== excludeUid && normalizeStudentCode(s.studentCode) === normCode
+  );
+  if (inStudents) return true;
+  return Object.values(db.users).some(
+    (u) =>
+      u.profile.uid !== excludeUid &&
+      u.profile.role === 'student' &&
+      normalizeStudentCode(u.profile.studentCode || '') === normCode
+  );
+}
+
+function generateUniqueStudentCode(db: LmsDatabaseState, grade?: number): string {
+  for (let i = 0; i < 40; i++) {
+    const candidate = normalizeStudentCode(generateSecureStudentCode(grade));
+    if (!isStudentCodeTaken(db, candidate)) return candidate;
   }
-  return out;
+  return normalizeStudentCode(`HS-${crypto.randomBytes(4).toString('hex').toUpperCase()}`);
+}
+
+function projectStudentIdentity(
+  db: LmsDatabaseState,
+  studentUid: string,
+  fallbackName: string,
+  fallbackCode: string
+): { studentName: string; studentCode: string } {
+  const stu = db.students.find((s) => s.uid === studentUid);
+  const usr = db.users[studentUid];
+  return {
+    studentName: stu?.fullName || usr?.profile.displayName || fallbackName,
+    studentCode: stu?.studentCode || usr?.profile.studentCode || fallbackCode,
+  };
 }
 
 function generateJoinCode(prefix = 'VL'): string {
@@ -77,7 +120,9 @@ function attachAuth(req: AuthedRequest, _res: Response, next: NextFunction): voi
   const session = verifySessionToken(token);
   if (session) {
     const rec = lmsStore.getState().users[session.uid];
-    if (rec && rec.profile.status !== 'locked') {
+    const expectedVer = rec?.codeVersion;
+    const versionMatches = !expectedVer || (session.ver ?? 1) === expectedVer;
+    if (rec && rec.profile.status !== 'locked' && versionMatches) {
       req.user = rec.profile;
     }
   }
@@ -180,7 +225,7 @@ async function createServer() {
     const rec = lmsStore.getState().users[req.user.uid];
     res.json({
       user: req.user,
-      mustChangePassword: Boolean(rec?.mustChangePassword),
+      mustChangePassword: req.user.role === 'student' ? false : Boolean(rec?.mustChangePassword),
     });
   });
 
@@ -189,11 +234,72 @@ async function createServer() {
     res.json({ ok: true });
   });
 
+  // Student login: ONLY Full Name + Teacher-issued Student Code (Vietnamese diacritics preserved)
+  app.post('/api/auth/student-login', (req, res) => {
+    const { fullName, studentCode } = req.body as { fullName?: string; studentCode?: string };
+    const normName = normalizeStudentNameForAuth(fullName || '');
+    const normCode = normalizeStudentCode(studentCode || '');
+    const genericError =
+      'Thông tin đăng nhập chưa chính xác. Vui lòng kiểm tra lại hoặc liên hệ giáo viên.';
+
+    if (!normName || !normCode) {
+      res.status(400).json({ error: 'Vui lòng nhập đầy đủ họ tên và mã học sinh.' });
+      return;
+    }
+
+    const clientIp = getClientIp(req);
+    const rate = checkStudentLoginRateLimit(clientIp, normName);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      res.status(429).json({
+        error: `Bạn đã thử sai nhiều lần. Vui lòng chờ ${Math.max(1, Math.ceil(rate.retryAfterSec / 60))} phút rồi thử lại hoặc liên hệ giáo viên.`,
+      });
+      return;
+    }
+
+    const db = lmsStore.getState();
+    const matches = Object.values(db.users).filter((u) => {
+      if (u.profile.role !== 'student') return false;
+      const storedNormName =
+        u.normalizedFullName || normalizeStudentNameForAuth(u.profile.displayName || '');
+      if (storedNormName !== normName) return false;
+      return Boolean(u.studentCodeHash) && verifyPassword(normCode, u.studentCodeHash!);
+    });
+
+    if (matches.length === 0) {
+      recordStudentLoginFailure(clientIp, normName);
+      res.status(401).json({ error: genericError });
+      return;
+    }
+
+    const matched = matches[0];
+    if (matched.profile.status === 'locked') {
+      res.status(403).json({
+        error: 'Tài khoản học sinh đang bị khóa. Vui lòng liên hệ giáo viên.',
+      });
+      return;
+    }
+
+    clearStudentLoginFailures(clientIp, normName);
+    matched.profile.lastLoginAt = new Date().toISOString();
+    lmsStore.save();
+
+    const token = signSessionToken({
+      uid: matched.profile.uid,
+      role: 'student',
+      isAdmin: false,
+      ver: matched.codeVersion ?? 1,
+    });
+    setSessionCookie(res, token);
+    res.json({ token, user: matched.profile });
+  });
+
+  // Teacher / Admin internal login ONLY (students must use /api/auth/student-login)
   app.post('/api/auth/login', (req, res) => {
     const { identifier, password } = req.body as { identifier?: string; password?: string };
     const idNorm = (identifier || '').trim().toLowerCase();
     if (!idNorm || !password) {
-      res.status(400).json({ error: 'Vui lòng nhập tên đăng nhập/họ tên/mã HS và mật khẩu.' });
+      res.status(400).json({ error: 'Vui lòng nhập tên đăng nhập/email và mật khẩu.' });
       return;
     }
     const db = lmsStore.getState();
@@ -204,12 +310,24 @@ async function createServer() {
         (u.profile.studentCode && u.profile.studentCode.toLowerCase() === idNorm) ||
         u.profile.displayName.trim().toLowerCase() === idNorm
     );
+
+    // Block any student account from using password-based login
+    if (candidates.length > 0 && candidates.every((u) => u.profile.role === 'student')) {
+      res.status(403).json({
+        error: 'Học sinh vui lòng đăng nhập bằng Họ và tên kèm Mã học sinh do giáo viên cấp.',
+      });
+      return;
+    }
+
     const verifiedMatches = candidates.filter(
-      (u) => Boolean(u.passwordHash) && verifyPassword(password, u.passwordHash!)
+      (u) =>
+        u.profile.role !== 'student' &&
+        Boolean(u.passwordHash) &&
+        verifyPassword(password, u.passwordHash!)
     );
     if (verifiedMatches.length > 1) {
       res.status(409).json({
-        error: 'Có nhiều tài khoản trùng họ tên. Vui lòng đăng nhập bằng Email, Tên đăng nhập hoặc Mã học sinh.',
+        error: 'Có nhiều tài khoản trùng họ tên. Vui lòng đăng nhập bằng Email hoặc Tên đăng nhập.',
       });
       return;
     }
@@ -219,7 +337,7 @@ async function createServer() {
       return;
     }
     if (matched.profile.status === 'locked') {
-      res.status(403).json({ error: 'Tài khoản này đang bị khóa. Vui lòng liên hệ giáo viên.' });
+      res.status(403).json({ error: 'Tài khoản này đang bị khóa. Vui lòng liên hệ quản trị viên.' });
       return;
     }
     if (matched.profile.status === 'pending_teacher') {
@@ -236,6 +354,7 @@ async function createServer() {
       uid: matched.profile.uid,
       role: matched.profile.role,
       isAdmin: Boolean(matched.profile.isAdmin),
+      ver: matched.codeVersion ?? 1,
     });
     setSessionCookie(res, token);
     res.json({
@@ -245,18 +364,25 @@ async function createServer() {
     });
   });
 
+  // Self-registration is ONLY allowed for pending Teacher approval requests. Student self-registration is disabled.
   app.post('/api/auth/register', (req, res) => {
-    const { displayName, username, email, password, requestedRole, classJoinCode, schoolOrNote } = req.body as {
+    const { displayName, username, email, password, requestedRole, schoolOrNote } = req.body as {
       displayName?: string;
       username?: string;
       email?: string;
       password?: string;
       requestedRole?: 'student' | 'teacher';
-      classJoinCode?: string;
       schoolOrNote?: string;
     };
 
-    const nameTrim = (displayName || '').trim();
+    if (requestedRole !== 'teacher') {
+      res.status(403).json({
+        error: 'Hệ thống không hỗ trợ học sinh tự đăng ký tài khoản. Vui lòng liên hệ giáo viên để được cấp mã học sinh.',
+      });
+      return;
+    }
+
+    const nameTrim = normalizeDisplayName(displayName || '');
     const userNorm = (username || '').trim().toLowerCase();
     const emailNorm = (email || '').trim().toLowerCase();
     if (!nameTrim || !userNorm || !password || password.length < 6) {
@@ -277,98 +403,42 @@ async function createServer() {
 
     const now = new Date().toISOString();
     const uid = `usr-${crypto.randomUUID().slice(0, 12)}`;
-    const wantsTeacher = requestedRole === 'teacher';
-
-    // NEVER auto-grant teacher on self-registration unless it matches bootstrap admin email
-    if (wantsTeacher) {
-      const profile: AuthUserProfile = {
-        uid,
-        username: userNorm,
-        email: emailNorm || `${userNorm}@teacher.local`,
-        displayName: nameTrim,
-        role: 'teacher',
-        isAdmin: false,
-        status: 'pending_teacher',
-        authProvider: 'internal',
-        classIds: [],
-        createdAt: now,
-      };
-      db.users[uid] = { profile, passwordHash: hashPassword(password) };
-      db.teacherApprovals.unshift({
-        id: `apr-${Date.now()}`,
-        uid,
-        email: profile.email,
-        displayName: nameTrim,
-        schoolOrNote: schoolOrNote || 'Đăng ký tài khoản Giáo viên mới',
-        status: 'pending',
-        requestedAt: now,
-      });
-      lmsStore.save();
-      res.status(202).json({
-        pendingApproval: true,
-        message: 'Yêu cầu tài khoản Giáo viên đã được ghi nhận và đang chờ quản trị viên phê duyệt.',
-      });
-      return;
-    }
-
-    const classIds: string[] = [];
-    let matchedClass: LmsClass | undefined;
-    if (classJoinCode?.trim()) {
-      const codeNorm = classJoinCode.trim().toUpperCase();
-      matchedClass = db.classes.find((c) => c.joinCode.toUpperCase() === codeNorm && c.status === 'active');
-      if (!matchedClass) {
-        res.status(404).json({ error: 'Mã lớp tham gia không tồn tại hoặc lớp đã khóa.' });
-        return;
-      }
-      classIds.push(matchedClass.id);
-    }
-
-    const studentCode = `HS${Math.floor(10000 + Math.random() * 90000)}`;
     const profile: AuthUserProfile = {
       uid,
       username: userNorm,
-      email: emailNorm || `${userNorm}@student.local`,
+      email: emailNorm || `${userNorm}@teacher.local`,
       displayName: nameTrim,
-      role: 'student',
-      status: 'active',
+      role: 'teacher',
+      isAdmin: false,
+      status: 'pending_teacher',
       authProvider: 'internal',
-      studentCode,
-      classIds,
+      classIds: [],
       createdAt: now,
-      lastLoginAt: now,
     };
     db.users[uid] = { profile, passwordHash: hashPassword(password) };
-    if (matchedClass) {
-      db.students.push({
-        id: `mem-${uid}`,
-        uid,
-        studentCode,
-        username: userNorm,
-        fullName: nameTrim,
-        email: profile.email,
-        classId: matchedClass.id,
-        teacherId: matchedClass.teacherId,
-        status: 'active',
-        hasPassword: true,
-        completedLabIds: [],
-        teacherComment: '',
-        createdAt: now,
-      });
-    }
+    db.teacherApprovals.unshift({
+      id: `apr-${Date.now()}`,
+      uid,
+      email: profile.email,
+      displayName: nameTrim,
+      schoolOrNote: schoolOrNote || 'Đăng ký tài khoản Giáo viên mới',
+      status: 'pending',
+      requestedAt: now,
+    });
     lmsStore.save();
-
-    const token = signSessionToken({ uid, role: 'student', isAdmin: false });
-    setSessionCookie(res, token);
-    res.json({ token, user: profile });
+    res.status(202).json({
+      pendingApproval: true,
+      message: 'Yêu cầu tài khoản Giáo viên đã được ghi nhận và đang chờ quản trị viên phê duyệt.',
+    });
   });
 
+  // Google / Firebase Auth exchange — TEACHER portal ONLY (student Firebase/Google login disabled)
   const handleFirebaseExchange = async (req: Request, res: Response) => {
     const {
       idToken,
       requestedPortal,
       displayName,
       username,
-      classJoinCode,
       schoolOrNote,
       isRegistration,
     } = req.body as {
@@ -376,10 +446,22 @@ async function createServer() {
       requestedPortal?: 'teacher' | 'student';
       displayName?: string;
       username?: string;
-      classJoinCode?: string;
       schoolOrNote?: string;
       isRegistration?: boolean;
     };
+
+    if (requestedPortal === 'student') {
+      res.status(403).json({
+        error: 'Học sinh không đăng nhập bằng Google hoặc email. Vui lòng dùng Họ và tên kèm Mã học sinh do giáo viên cấp.',
+      });
+      return;
+    }
+    if (isRegistration && requestedPortal !== 'teacher') {
+      res.status(403).json({
+        error: 'Hệ thống không hỗ trợ học sinh tự đăng ký tài khoản.',
+      });
+      return;
+    }
     if (!idToken) {
       res.status(400).json({ error: 'Thiếu token xác thực Firebase.' });
       return;
@@ -410,14 +492,6 @@ async function createServer() {
         verified.email === BOOTSTRAP_ADMIN_EMAIL && verified.emailVerified;
 
       if (!userRec) {
-        const cleanName = (displayName || verified.name || verified.email || 'Người dùng').trim();
-        const cleanUser =
-          (username || verified.email.split('@')[0] || verified.uid)
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9._-]/g, '') || verified.uid;
-        const providerType = verified.signInProvider === 'google.com' ? 'google' : 'internal';
-
         if (isBootstrapAdmin) {
           userRec = db.users[MASTER_TEACHER_UID];
           if (userRec) {
@@ -425,6 +499,13 @@ async function createServer() {
             lmsStore.save();
           }
         } else if (requestedPortal === 'teacher') {
+          const cleanName = normalizeDisplayName(displayName || verified.name || verified.email || 'Giáo viên');
+          const cleanUser =
+            (username || verified.email.split('@')[0] || verified.uid)
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9._-]/g, '') || verified.uid;
+          const providerType = verified.signInProvider === 'google.com' ? 'google' : 'internal';
           const uid = verified.uid;
           const pendingProfile: AuthUserProfile = {
             uid,
@@ -464,60 +545,22 @@ async function createServer() {
           });
           return;
         } else {
-          const uid = verified.uid;
-          const classIds: string[] = [];
-          let matchedClass: LmsClass | undefined;
-          if (classJoinCode?.trim()) {
-            const codeNorm = classJoinCode.trim().toUpperCase();
-            matchedClass = db.classes.find(
-              (c) => c.joinCode.toUpperCase() === codeNorm && c.status === 'active'
-            );
-            if (!matchedClass) {
-              res.status(404).json({ error: 'Mã lớp tham gia không tồn tại hoặc lớp đã khóa.' });
-              return;
-            }
-            classIds.push(matchedClass.id);
-          }
-
-          const studentCode = `HS${Math.floor(10000 + Math.random() * 90000)}`;
-          const stuProfile: AuthUserProfile = {
-            uid,
-            username: cleanUser,
-            email: verified.email,
-            displayName: cleanName,
-            role: 'student',
-            status: 'active',
-            authProvider: providerType,
-            studentCode,
-            classIds,
-            createdAt: now,
-            lastLoginAt: now,
-          };
-          db.users[uid] = { profile: stuProfile };
-          if (matchedClass) {
-            db.students.push({
-              id: `mem-${uid}`,
-              uid,
-              studentCode,
-              username: cleanUser,
-              fullName: cleanName,
-              email: verified.email,
-              classId: matchedClass.id,
-              teacherId: matchedClass.teacherId,
-              status: 'active',
-              hasPassword: providerType === 'internal',
-              completedLabIds: [],
-              teacherComment: '',
-              createdAt: now,
-            });
-          }
-          lmsStore.save();
-          userRec = db.users[uid];
+          res.status(403).json({
+            error: 'Hệ thống không hỗ trợ học sinh đăng nhập hoặc tự đăng ký bằng Google/Email.',
+          });
+          return;
         }
       }
 
       if (!userRec) {
-        res.status(500).json({ error: 'Không thể khởi tạo hồ sơ người dùng.' });
+        res.status(500).json({ error: 'Không thể khởi tạo hồ sơ giáo viên.' });
+        return;
+      }
+
+      if (userRec.profile.role === 'student') {
+        res.status(403).json({
+          error: 'Học sinh vui lòng đăng nhập bằng Họ và tên kèm Mã học sinh do giáo viên cấp.',
+        });
         return;
       }
 
@@ -534,17 +577,6 @@ async function createServer() {
         return;
       }
 
-      if (
-        requestedPortal === 'teacher' &&
-        userRec.profile.role !== 'teacher' &&
-        userRec.profile.role !== 'admin'
-      ) {
-        res.status(403).json({
-          error: 'Tài khoản này thuộc vai trò Học sinh, không có quyền truy cập Cổng Giáo viên.',
-        });
-        return;
-      }
-
       userRec.profile.lastLoginAt = now;
       lmsStore.save();
 
@@ -552,6 +584,7 @@ async function createServer() {
         uid: userRec.profile.uid,
         role: userRec.profile.role,
         isAdmin: Boolean(userRec.profile.isAdmin),
+        ver: userRec.codeVersion ?? 1,
       });
       setSessionCookie(res, token);
       res.json({ token, user: userRec.profile });
@@ -566,6 +599,12 @@ async function createServer() {
   app.post('/api/auth/google', handleFirebaseExchange);
 
   app.post('/api/auth/change-password', requireAuth, (req: AuthedRequest, res) => {
+    if (req.user!.role === 'student') {
+      res.status(403).json({
+        error: 'Tài khoản học sinh đăng nhập bằng mã do giáo viên cấp, không sử dụng mật khẩu.',
+      });
+      return;
+    }
     const { currentPassword, newPassword } = req.body as {
       currentPassword?: string;
       newPassword?: string;
@@ -632,10 +671,18 @@ async function createServer() {
     const students = db.students.filter((s) => isAdmin || s.teacherId === uid || classIdSet.has(s.classId));
     const assignments = db.assignments.filter((a) => isAdmin || a.teacherId === uid);
     const asgIdSet = new Set(assignments.map((a) => a.id));
-    const attempts = db.attempts.filter((att) => isAdmin || asgIdSet.has(att.assignmentId));
-    const labReports = db.labReports.filter(
-      (lr) => isAdmin || lr.teacherId === uid || classIdSet.has(lr.classId)
-    );
+    const attempts = db.attempts
+      .filter((att) => isAdmin || asgIdSet.has(att.assignmentId))
+      .map((att) => ({
+        ...att,
+        ...projectStudentIdentity(db, att.studentUid, att.studentName, att.studentCode),
+      }));
+    const labReports = db.labReports
+      .filter((lr) => isAdmin || lr.teacherId === uid || classIdSet.has(lr.classId))
+      .map((lr) => ({
+        ...lr,
+        ...projectStudentIdentity(db, lr.studentUid, lr.studentName, lr.studentCode),
+      }));
     const notifications = db.notifications.filter((n) => isAdmin || n.teacherId === uid);
     const approvals = isAdmin ? db.teacherApprovals : [];
 
@@ -734,15 +781,12 @@ async function createServer() {
     res.json({ ok: true });
   });
 
-  // Students CRUD & Excel Import & Safe Password Reset (never logs teacher out)
+  // Students CRUD, Excel Import & Safe Code Reissue (NO email/password required; preserves student uid & history)
   app.post('/api/teacher/students', requireTeacher, (req: AuthedRequest, res) => {
-    const { fullName, studentCode, classId, email, username, initialPassword } = req.body as {
+    const { fullName, studentCode, classId } = req.body as {
       fullName?: string;
       studentCode?: string;
       classId?: string;
-      email?: string;
-      username?: string;
-      initialPassword?: string;
     };
     const db = lmsStore.getState();
     const cls = db.classes.find((c) => c.id === classId);
@@ -750,55 +794,65 @@ async function createServer() {
       res.status(400).json({ error: 'Lớp học không hợp lệ.' });
       return;
     }
-    if (!fullName?.trim()) {
-      res.status(400).json({ error: 'Họ tên học sinh là bắt buộc.' });
+    const cleanName = normalizeDisplayName(fullName || '');
+    if (!cleanName) {
+      res.status(400).json({ error: 'Họ và tên học sinh là bắt buộc.' });
       return;
     }
 
-    const code = (studentCode || `HS${Math.floor(10000 + Math.random() * 90000)}`).trim().toUpperCase();
-    const uname = (username || code).trim().toLowerCase();
-    if (
-      db.students.some((s) => s.studentCode.toUpperCase() === code) ||
-      Object.values(db.users).some((u) => u.profile.username.toLowerCase() === uname)
-    ) {
-      res.status(409).json({ error: `Mã học sinh hoặc tên đăng nhập (${code}/${uname}) đã tồn tại.` });
+    const normCode = studentCode?.trim()
+      ? normalizeStudentCode(studentCode)
+      : generateUniqueStudentCode(db, cls.grade);
+
+    if (normCode.length < 4) {
+      res.status(400).json({ error: 'Mã học sinh cần tối thiểu 4 ký tự.' });
+      return;
+    }
+    if (isStudentCodeTaken(db, normCode)) {
+      res.status(409).json({ error: `Mã học sinh (${normCode}) đã tồn tại trên hệ thống.` });
       return;
     }
 
-    const tempPass = initialPassword?.trim() || generateTempPassword();
+    const weakInfo = isWeakOrGuessableCode(normCode);
     const uid = `stu-uid-${crypto.randomUUID().slice(0, 10)}`;
+    const uname = normCode.toLowerCase();
     const now = new Date().toISOString();
 
     const profile: AuthUserProfile = {
       uid,
       username: uname,
-      email: email?.trim().toLowerCase() || `${uname}@student.local`,
-      displayName: fullName.trim(),
+      email: `${uname}@student.local`,
+      displayName: cleanName,
       role: 'student',
       status: 'active',
-      authProvider: 'internal',
-      studentCode: code,
+      authProvider: 'student_code',
+      studentCode: normCode,
       classIds: [cls.id],
       createdAt: now,
+      codeUpdatedAt: now,
     };
     db.users[uid] = {
       profile,
-      passwordHash: hashPassword(tempPass),
-      mustChangePassword: true,
+      studentCodeHash: hashPassword(normCode),
+      normalizedFullName: normalizeStudentNameForAuth(cleanName),
+      codeVersion: 1,
+      mustChangePassword: false,
     };
 
     const student: LmsStudentMember = {
       id: `mem-${uid}`,
       uid,
-      studentCode: code,
+      studentCode: normCode,
       username: uname,
-      fullName: fullName.trim(),
+      fullName: cleanName,
       email: profile.email,
       classId: cls.id,
       teacherId: cls.teacherId,
       status: 'active',
-      mustChangePassword: true,
-      hasPassword: true,
+      hasPassword: false,
+      mustChangePassword: false,
+      isWeakCode: weakInfo.weak,
+      codeUpdatedAt: now,
       completedLabIds: [],
       teacherComment: '',
       createdAt: now,
@@ -806,22 +860,22 @@ async function createServer() {
     db.students.push(student);
     lmsStore.save();
 
-    // Return one-time initial password to teacher (never stored in plaintext)
     res.json({
       student,
-      oneTimeCredentials: { username: uname, studentCode: code, temporaryPassword: tempPass },
+      isWeakCode: weakInfo.weak,
+      weakReason: weakInfo.reason,
     });
   });
 
   app.post('/api/teacher/students/import', requireTeacher, (req: AuthedRequest, res) => {
     const { classId, rows } = req.body as {
       classId?: string;
-      rows?: { studentCode?: string; fullName?: string; email?: string; username?: string; initialPassword?: string }[];
+      rows?: { studentCode?: string; fullName?: string; className?: string }[];
     };
     const db = lmsStore.getState();
-    const cls = db.classes.find((c) => c.id === classId);
-    if (!cls || (!req.user!.isAdmin && cls.teacherId !== req.user!.uid)) {
-      res.status(400).json({ error: 'Lớp học đích không hợp lệ.' });
+    const fallbackClass = classId ? db.classes.find((c) => c.id === classId) : undefined;
+    if (fallbackClass && !req.user!.isAdmin && fallbackClass.teacherId !== req.user!.uid) {
+      res.status(403).json({ error: 'Lớp học đích không thuộc quyền quản lý của bạn.' });
       return;
     }
     if (!Array.isArray(rows) || rows.length === 0) {
@@ -829,67 +883,138 @@ async function createServer() {
       return;
     }
 
-    const created: { student: LmsStudentMember; temporaryPassword: string }[] = [];
-    const errors: { rowIndex: number; message: string }[] = [];
+    const teacherClasses = db.classes.filter((c) => req.user!.isAdmin || c.teacherId === req.user!.uid);
+    const created: { student: LmsStudentMember; isWeakCode: boolean; weakReason?: string }[] = [];
+    const errors: { rowIndex: number; message: string; fullName?: string; studentCode?: string }[] = [];
+    const weakCodes: { rowIndex: number; studentCode: string; reason: string }[] = [];
+    const batchCodes = new Set<string>();
     const now = new Date().toISOString();
+    let skippedCount = 0;
 
     rows.forEach((row, idx) => {
-      const nameTrim = (row.fullName || '').trim();
-      if (!nameTrim) {
-        errors.push({ rowIndex: idx + 1, message: 'Thiếu họ tên học sinh.' });
-        return;
-      }
-      const code = (row.studentCode || `HS${Date.now().toString().slice(-5)}${idx}`).trim().toUpperCase();
-      const uname = (row.username || code).trim().toLowerCase();
-      const dup =
-        db.students.some((s) => s.studentCode.toUpperCase() === code) ||
-        Object.values(db.users).some((u) => u.profile.username.toLowerCase() === uname);
-      if (dup) {
-        errors.push({ rowIndex: idx + 1, message: `Trùng mã HS hoặc tên đăng nhập (${code}).` });
+      const cleanName = normalizeDisplayName(row.fullName || '');
+      if (!cleanName) {
+        errors.push({ rowIndex: idx + 1, message: 'Thiếu họ và tên học sinh.' });
         return;
       }
 
-      const tempPass = row.initialPassword?.trim() || generateTempPassword();
+      // Resolve target class from row.className (if provided) or fallbackClass
+      let targetClass = fallbackClass;
+      if (row.className && row.className.trim()) {
+        const cnNorm = row.className.trim().toLowerCase();
+        const foundCls = teacherClasses.find((c) => c.name.trim().toLowerCase() === cnNorm);
+        if (!foundCls) {
+          errors.push({
+            rowIndex: idx + 1,
+            fullName: cleanName,
+            message: `Không tìm thấy lớp "${row.className.trim()}" thuộc quyền quản lý.`,
+          });
+          return;
+        }
+        targetClass = foundCls;
+      }
+      if (!targetClass) {
+        errors.push({
+          rowIndex: idx + 1,
+          fullName: cleanName,
+          message: 'Thiếu lớp học đích hợp lệ.',
+        });
+        return;
+      }
+
+      const providedCode = row.studentCode?.trim() ? normalizeStudentCode(row.studentCode) : '';
+      if (providedCode) {
+        if (providedCode.length < 4) {
+          errors.push({
+            rowIndex: idx + 1,
+            fullName: cleanName,
+            studentCode: providedCode,
+            message: `Mã học sinh (${providedCode}) quá ngắn (tối thiểu 4 ký tự).`,
+          });
+          return;
+        }
+        if (batchCodes.has(providedCode)) {
+          skippedCount += 1;
+          errors.push({
+            rowIndex: idx + 1,
+            fullName: cleanName,
+            studentCode: providedCode,
+            message: `Trùng mã học sinh (${providedCode}) ngay trong danh sách nhập — bỏ qua, không ghi đè.`,
+          });
+          return;
+        }
+        if (isStudentCodeTaken(db, providedCode)) {
+          skippedCount += 1;
+          errors.push({
+            rowIndex: idx + 1,
+            fullName: cleanName,
+            studentCode: providedCode,
+            message: `Mã học sinh (${providedCode}) đã tồn tại trên hệ thống — không tự động ghi đè.`,
+          });
+          return;
+        }
+      }
+
+      const normCode = providedCode || generateUniqueStudentCode(db, targetClass.grade);
+      batchCodes.add(normCode);
+      const weakInfo = isWeakOrGuessableCode(normCode);
+      if (weakInfo.weak && weakInfo.reason) {
+        weakCodes.push({ rowIndex: idx + 1, studentCode: normCode, reason: weakInfo.reason });
+      }
+
       const uid = `stu-uid-${crypto.randomUUID().slice(0, 10)}`;
+      const uname = normCode.toLowerCase();
       const profile: AuthUserProfile = {
         uid,
         username: uname,
-        email: row.email?.trim().toLowerCase() || `${uname}@student.local`,
-        displayName: nameTrim,
+        email: `${uname}@student.local`,
+        displayName: cleanName,
         role: 'student',
         status: 'active',
-        authProvider: 'internal',
-        studentCode: code,
-        classIds: [cls.id],
+        authProvider: 'student_code',
+        studentCode: normCode,
+        classIds: [targetClass.id],
         createdAt: now,
+        codeUpdatedAt: now,
       };
       db.users[uid] = {
         profile,
-        passwordHash: hashPassword(tempPass),
-        mustChangePassword: true,
+        studentCodeHash: hashPassword(normCode),
+        normalizedFullName: normalizeStudentNameForAuth(cleanName),
+        codeVersion: 1,
+        mustChangePassword: false,
       };
       const student: LmsStudentMember = {
         id: `mem-${uid}`,
         uid,
-        studentCode: code,
+        studentCode: normCode,
         username: uname,
-        fullName: nameTrim,
+        fullName: cleanName,
         email: profile.email,
-        classId: cls.id,
-        teacherId: cls.teacherId,
+        classId: targetClass.id,
+        teacherId: targetClass.teacherId,
         status: 'active',
-        mustChangePassword: true,
-        hasPassword: true,
+        hasPassword: false,
+        mustChangePassword: false,
+        isWeakCode: weakInfo.weak,
+        codeUpdatedAt: now,
         completedLabIds: [],
         teacherComment: '',
         createdAt: now,
       };
       db.students.push(student);
-      created.push({ student, temporaryPassword: tempPass });
+      created.push({ student, isWeakCode: weakInfo.weak, weakReason: weakInfo.reason });
     });
 
     lmsStore.save();
-    res.json({ createdCount: created.length, errorCount: errors.length, created, errors });
+    res.json({
+      createdCount: created.length,
+      skippedCount,
+      errorCount: errors.length,
+      created,
+      errors,
+      weakCodes,
+    });
   });
 
   app.patch('/api/teacher/students/:id', requireTeacher, (req: AuthedRequest, res) => {
@@ -899,49 +1024,132 @@ async function createServer() {
       res.status(404).json({ error: 'Không tìm thấy học sinh.' });
       return;
     }
-    const { fullName, classId, status, teacherComment, email } = req.body as Partial<LmsStudentMember>;
+    const { fullName, studentCode, classId, status, teacherComment } = req.body as Partial<LmsStudentMember>;
+    const userRec = db.users[stu.uid];
+
+    if (studentCode !== undefined && studentCode.trim()) {
+      const nextCode = normalizeStudentCode(studentCode);
+      if (nextCode.length < 4) {
+        res.status(400).json({ error: 'Mã học sinh cần tối thiểu 4 ký tự.' });
+        return;
+      }
+      if (nextCode !== normalizeStudentCode(stu.studentCode)) {
+        if (isStudentCodeTaken(db, nextCode, stu.uid)) {
+          res.status(409).json({ error: `Mã học sinh (${nextCode}) đã được dùng cho học sinh khác.` });
+          return;
+        }
+        const now = new Date().toISOString();
+        const weakInfo = isWeakOrGuessableCode(nextCode);
+        stu.studentCode = nextCode;
+        stu.username = nextCode.toLowerCase();
+        stu.isWeakCode = weakInfo.weak;
+        stu.codeUpdatedAt = now;
+        if (userRec) {
+          userRec.profile.studentCode = nextCode;
+          userRec.profile.username = nextCode.toLowerCase();
+          userRec.profile.codeUpdatedAt = now;
+          userRec.studentCodeHash = hashPassword(nextCode);
+          userRec.codeVersion = (userRec.codeVersion ?? 1) + 1;
+        }
+      }
+    }
+
     if (fullName !== undefined) {
-      stu.fullName = fullName.trim();
-      if (db.users[stu.uid]) db.users[stu.uid].profile.displayName = stu.fullName;
+      const cleanName = normalizeDisplayName(fullName);
+      if (!cleanName) {
+        res.status(400).json({ error: 'Họ và tên không được để trống.' });
+        return;
+      }
+      stu.fullName = cleanName;
+      if (userRec) {
+        userRec.profile.displayName = cleanName;
+        userRec.normalizedFullName = normalizeStudentNameForAuth(cleanName);
+      }
     }
-    if (email !== undefined) {
-      stu.email = email.trim().toLowerCase();
-      if (db.users[stu.uid]) db.users[stu.uid].profile.email = stu.email;
-    }
-    if (classId !== undefined && db.classes.some((c) => c.id === classId)) {
-      stu.classId = classId;
-      if (db.users[stu.uid]) db.users[stu.uid].profile.classIds = [classId];
+    if (classId !== undefined) {
+      const targetCls = db.classes.find((c) => c.id === classId);
+      if (!targetCls || (!req.user!.isAdmin && targetCls.teacherId !== req.user!.uid)) {
+        res.status(400).json({ error: 'Lớp đích không hợp lệ hoặc không thuộc quyền quản lý.' });
+        return;
+      }
+      stu.classId = targetCls.id;
+      stu.teacherId = targetCls.teacherId;
+      if (userRec) userRec.profile.classIds = [targetCls.id];
     }
     if (status !== undefined) {
+      const prevStatus = stu.status;
       stu.status = status;
-      if (db.users[stu.uid]) db.users[stu.uid].profile.status = status;
+      if (userRec) {
+        userRec.profile.status = status;
+        if (status === 'locked' && prevStatus !== 'locked') {
+          userRec.codeVersion = (userRec.codeVersion ?? 1) + 1;
+        }
+      }
     }
     if (teacherComment !== undefined) stu.teacherComment = teacherComment;
     lmsStore.save();
     res.json({ student: stu });
   });
 
-  app.post('/api/teacher/students/:id/reset-password', requireTeacher, (req: AuthedRequest, res) => {
+  // Safe Student Code Reissue (invalidates old code & sessions, keeps immutable uid & ALL scores/history)
+  app.post('/api/teacher/students/:id/reissue-code', requireTeacher, (req: AuthedRequest, res) => {
     const db = lmsStore.getState();
     const stu = db.students.find((s) => s.id === req.params.id);
     if (!stu || (!req.user!.isAdmin && stu.teacherId !== req.user!.uid)) {
       res.status(404).json({ error: 'Không tìm thấy học sinh.' });
       return;
     }
-    const { customPassword } = req.body as { customPassword?: string };
-    const tempPass = customPassword?.trim() || generateTempPassword();
-    if (db.users[stu.uid]) {
-      db.users[stu.uid].passwordHash = hashPassword(tempPass);
-      db.users[stu.uid].mustChangePassword = true;
+    const { customCode } = req.body as { customCode?: string };
+    const cls = db.classes.find((c) => c.id === stu.classId);
+    const nextCode = customCode?.trim()
+      ? normalizeStudentCode(customCode)
+      : generateUniqueStudentCode(db, cls?.grade);
+
+    if (nextCode.length < 4) {
+      res.status(400).json({ error: 'Mã học sinh mới cần tối thiểu 4 ký tự.' });
+      return;
     }
-    stu.mustChangePassword = true;
-    stu.hasPassword = true;
+    if (isStudentCodeTaken(db, nextCode, stu.uid)) {
+      res.status(409).json({ error: `Mã học sinh (${nextCode}) đã được sử dụng cho học sinh khác.` });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const weakInfo = isWeakOrGuessableCode(nextCode);
+    const previousCode = stu.studentCode;
+
+    stu.studentCode = nextCode;
+    stu.username = nextCode.toLowerCase();
+    stu.isWeakCode = weakInfo.weak;
+    stu.codeUpdatedAt = now;
+    stu.hasPassword = false;
+    stu.mustChangePassword = false;
+
+    const userRec = db.users[stu.uid];
+    if (userRec) {
+      userRec.profile.studentCode = nextCode;
+      userRec.profile.username = nextCode.toLowerCase();
+      userRec.profile.codeUpdatedAt = now;
+      userRec.profile.authProvider = 'student_code';
+      userRec.studentCodeHash = hashPassword(nextCode);
+      userRec.normalizedFullName = normalizeStudentNameForAuth(stu.fullName);
+      userRec.codeVersion = (userRec.codeVersion ?? 1) + 1;
+      delete userRec.passwordHash;
+    }
+
     lmsStore.save();
-    // Safe: teacher session remains intact; teacher receives one-time temporary password (not saved in plaintext)
     res.json({
-      studentCode: stu.studentCode,
-      username: stu.username,
-      temporaryPassword: tempPass,
+      student: stu,
+      previousCode,
+      newStudentCode: nextCode,
+      isWeakCode: weakInfo.weak,
+      weakReason: weakInfo.reason,
+    });
+  });
+
+  app.post('/api/teacher/students/:id/reset-password', requireTeacher, (_req, res) => {
+    res.status(410).json({
+      error: 'Tài khoản học sinh không còn dùng mật khẩu. Vui lòng sử dụng chức năng Cấp lại mã học sinh.',
     });
   });
 
@@ -956,6 +1164,13 @@ async function createServer() {
     if (!req.user!.isAdmin && stu.teacherId !== req.user!.uid) {
       res.status(403).json({ error: 'Không có quyền xóa học sinh này.' });
       return;
+    }
+    // Revoke student login immediately while preserving historical records for teacher grading audit
+    const userRec = db.users[stu.uid];
+    if (userRec) {
+      userRec.profile.status = 'locked';
+      userRec.codeVersion = (userRec.codeVersion ?? 1) + 1;
+      delete userRec.studentCodeHash;
     }
     db.students.splice(idx, 1);
     lmsStore.save();
@@ -1141,7 +1356,9 @@ async function createServer() {
       return {
         student: stu,
         className: cls?.name || stu.classId,
-        attempt: latest || null,
+        attempt: latest
+          ? { ...latest, studentName: stu.fullName, studentCode: stu.studentCode }
+          : null,
         attemptCount: stuAtts.length,
         answeredCount,
         remainingSec,
@@ -1222,8 +1439,8 @@ async function createServer() {
   app.post('/api/teacher/lab-reports/:id/grade', requireTeacher, (req: AuthedRequest, res) => {
     const db = lmsStore.getState();
     const rep = db.labReports.find((r) => r.id === req.params.id);
-    if (!rep) {
-      res.status(404).json({ error: 'Không tìm thấy báo cáo thực hành.' });
+    if (!rep || (!req.user!.isAdmin && rep.teacherId !== req.user!.uid)) {
+      res.status(404).json({ error: 'Không tìm thấy báo cáo thực hành thuộc quyền quản lý.' });
       return;
     }
     const { rubricScores, teacherFeedback } = req.body as {
@@ -1291,15 +1508,24 @@ async function createServer() {
     const attempts = db.attempts
       .filter((att) => att.studentUid === uid)
       .map((att) => {
+        const projected = {
+          ...att,
+          ...projectStudentIdentity(db, att.studentUid, att.studentName, att.studentCode),
+        };
         const asg = db.assignments.find((a) => a.id === att.assignmentId);
-        const policy = checkCanReviewAttempt(att, asg, false);
-        if (!policy.canSeeScore && att.status !== 'in_progress') {
-          return { ...att, autoScore: undefined, finalScore: undefined, manualScore: undefined };
+        const policy = checkCanReviewAttempt(projected, asg, false);
+        if (!policy.canSeeScore && projected.status !== 'in_progress') {
+          return { ...projected, autoScore: undefined, finalScore: undefined, manualScore: undefined };
         }
-        return att;
+        return projected;
       });
 
-    const labReports = db.labReports.filter((r) => r.studentUid === uid);
+    const labReports = db.labReports
+      .filter((r) => r.studentUid === uid)
+      .map((r) => ({
+        ...r,
+        ...projectStudentIdentity(db, r.studentUid, r.studentName, r.studentCode),
+      }));
     const notifications = db.notifications.filter(
       (n) =>
         n.recipientUid === uid ||
@@ -1307,8 +1533,13 @@ async function createServer() {
         (n.classId && myClassIds.includes(n.classId))
     );
 
+    const teacherNames = Array.from(
+      new Set(classes.map((c) => c.teacherName).filter(Boolean))
+    );
+
     res.json({
       classes,
+      teacherNames,
       assignments,
       attempts,
       labReports,
@@ -1331,44 +1562,14 @@ async function createServer() {
     res.json({ notification: notif });
   });
 
-  app.post('/api/student/join-class', requireAuth, (req: AuthedRequest, res) => {
-    const code = ((req.body?.joinCode as string) || '').trim().toUpperCase();
-    if (!code) {
-      res.status(400).json({ error: 'Vui lòng nhập mã lớp.' });
-      return;
-    }
-    const db = lmsStore.getState();
-    const cls = db.classes.find((c) => c.joinCode.toUpperCase() === code && c.status === 'active');
-    if (!cls) {
-      res.status(404).json({ error: 'Mã tham gia lớp không đúng hoặc lớp đang bị khóa.' });
-      return;
-    }
-    const uid = req.user!.uid;
-    if (!req.user!.classIds.includes(cls.id)) {
-      req.user!.classIds.push(cls.id);
-    }
-    if (!db.students.some((s) => s.uid === uid && s.classId === cls.id)) {
-      db.students.push({
-        id: `mem-${uid}-${cls.id}`,
-        uid,
-        studentCode: req.user!.studentCode || `HS${Math.floor(1000 + Math.random() * 9000)}`,
-        username: req.user!.username,
-        fullName: req.user!.displayName,
-        email: req.user!.email,
-        classId: cls.id,
-        teacherId: cls.teacherId,
-        status: 'active',
-        hasPassword: true,
-        completedLabIds: [],
-        teacherComment: '',
-        createdAt: new Date().toISOString(),
-      });
-    }
-    lmsStore.save();
-    res.json({ cls });
+  // Self-joining classes by class code is disabled; teachers assign students to classes.
+  app.post('/api/student/join-class', requireAuth, (_req, res) => {
+    res.status(403).json({
+      error: 'Lớp học do giáo viên phân công trực tiếp. Vui lòng liên hệ giáo viên nếu bạn chưa thấy lớp của mình.',
+    });
   });
 
-  // Start or Resume Attempt (Immutable exam code, Server-Time Countdown, NO Answer Keys Leaked)
+  // Start or Resume Attempt (Strict class membership check, immutable exam code, server-time countdown, NO answer keys leaked)
   app.post('/api/attempts/start', requireAuth, (req: AuthedRequest, res) => {
     const { assignmentId, joinCode } = req.body as { assignmentId?: string; joinCode?: string };
     const db = lmsStore.getState();
@@ -1377,6 +1578,21 @@ async function createServer() {
     if (!asg || asg.status === 'draft' || asg.status === 'recalled') {
       res.status(404).json({ error: 'Bài thi hoặc bài tập không khả dụng.' });
       return;
+    }
+
+    const isPrivileged =
+      (req.user!.role === 'teacher' || req.user!.role === 'admin') && req.user!.status === 'active';
+    if (!isPrivileged) {
+      const myMemberships = db.students.filter((s) => s.uid === uid && s.status !== 'locked');
+      const myClassIds = new Set([...req.user!.classIds, ...myMemberships.map((m) => m.classId)]);
+      const inAssignedClass = asg.classIds.some((cid) => myClassIds.has(cid));
+      const inTargets = !asg.targetStudentIds?.length || asg.targetStudentIds.includes(uid);
+      if (!inAssignedClass || !inTargets) {
+        res.status(403).json({
+          error: 'Bài kiểm tra này không thuộc lớp hoặc danh sách học sinh được giao của bạn.',
+        });
+        return;
+      }
     }
 
     const myAttempts = db.attempts.filter((a) => a.assignmentId === asg.id && a.studentUid === uid);
@@ -1661,9 +1877,9 @@ async function createServer() {
     });
   });
 
-  // Lab Reports Submission (Student)
+  // Lab Reports Submission (Student) — Idempotent via clientMutationId for safe offline re-sync
   app.post('/api/lab-reports', requireAuth, (req: AuthedRequest, res) => {
-    const body = req.body as Partial<LabReportRecord>;
+    const body = req.body as Partial<LabReportRecord> & { clientMutationId?: string };
     if (!body.experimentId || !body.conclusion?.trim()) {
       res.status(400).json({ error: 'Vui lòng nhập kết luận thí nghiệm của riêng bạn trước khi nộp.' });
       return;
@@ -1672,12 +1888,38 @@ async function createServer() {
     const uid = req.user!.uid;
     const stuMember = db.students.find((s) => s.uid === uid);
     const asg = body.assignmentId ? db.assignments.find((a) => a.id === body.assignmentId) : undefined;
-    const report: LabReportRecord = {
+
+    if (asg && req.user!.role === 'student') {
+      const myClassIds = new Set([...req.user!.classIds, ...(stuMember ? [stuMember.classId] : [])]);
+      if (!asg.classIds.some((cid) => myClassIds.has(cid))) {
+        res.status(403).json({ error: 'Bài thực hành này không thuộc lớp của bạn.' });
+        return;
+      }
+    }
+
+    const mutationId = body.clientMutationId?.trim();
+    if (mutationId) {
+      const marker = `[offline:${mutationId}]`;
+      const existing = db.labReports.find(
+        (r) =>
+          r.studentUid === uid &&
+          ((r as LabReportRecord & { clientMutationId?: string }).clientMutationId === mutationId ||
+            (r.analysisAnswer && r.analysisAnswer.includes(marker)) ||
+            (r.conclusion && r.conclusion.includes(marker)))
+      );
+      if (existing) {
+        res.json({ report: existing, deduplicated: true });
+        return;
+      }
+    }
+
+    const liveId = projectStudentIdentity(db, uid, req.user!.displayName, req.user!.studentCode || 'HS');
+    const report: LabReportRecord & { clientMutationId?: string } = {
       id: `lab-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       assignmentId: body.assignmentId,
       studentUid: uid,
-      studentCode: stuMember?.studentCode || req.user!.studentCode || 'HS',
-      studentName: req.user!.displayName,
+      studentCode: liveId.studentCode,
+      studentName: liveId.studentName,
       classId: stuMember?.classId || req.user!.classIds[0] || '',
       teacherId: asg?.teacherId || stuMember?.teacherId || MASTER_TEACHER_UID,
       grade: (body.grade as 10 | 11 | 12) || 11,
@@ -1693,6 +1935,7 @@ async function createServer() {
       conclusion: body.conclusion.trim(),
       status: 'submitted',
       submittedAt: new Date().toISOString(),
+      ...(mutationId ? { clientMutationId: mutationId } : {}),
     };
     db.labReports.unshift(report);
     if (stuMember && !stuMember.completedLabIds.includes(report.experimentId)) {

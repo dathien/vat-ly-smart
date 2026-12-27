@@ -301,7 +301,7 @@ export const TeacherAnalyticsDashboard: React.FC<TeacherAnalyticsDashboardProps>
             className="p-3.5 rounded-xl bg-white border border-slate-200 hover:border-sky-400 text-left space-y-1"
           >
             <div className="text-xs font-bold text-sky-700">Lớp & Học sinh</div>
-            <div className="text-xs text-slate-600">Tạo lớp, nhập Excel học sinh, cấp mã lớp</div>
+            <div className="text-xs text-slate-600">Tạo lớp, nhập Excel học sinh, cấp mã học sinh</div>
           </button>
           <button
             onClick={() => onNavigate('online-exam-admin')}

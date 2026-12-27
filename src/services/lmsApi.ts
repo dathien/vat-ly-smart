@@ -16,6 +16,8 @@ import { ExamPaper, QuestionItem } from '../types/physics';
 import { resolveExamQuestions } from '../utils/examSync';
 
 const TOKEN_STORAGE_KEY = 'pls2026_auth_token';
+const OFFLINE_STUDENT_SNAPSHOT_KEY = 'pls2026_offline_student_snapshot_v1';
+const OFFLINE_SNAPSHOT_TTL_MS = 7 * 24 * 3600 * 1000;
 
 export function getStoredToken(): string | null {
   try {
@@ -31,6 +33,59 @@ export function setStoredToken(token: string | null): void {
     else localStorage.removeItem(TOKEN_STORAGE_KEY);
   } catch {
     // Ignore storage error
+  }
+}
+
+export interface OfflineStudentSnapshot {
+  user: AuthUserProfile;
+  dashboard: StudentDashboardData;
+  cachedAt: string;
+  expiresAt: number;
+}
+
+export function saveOfflineStudentSnapshot(
+  user: AuthUserProfile,
+  dashboard: StudentDashboardData
+): void {
+  if (user.role !== 'student') return;
+  try {
+    const payload: OfflineStudentSnapshot = {
+      user,
+      dashboard,
+      cachedAt: new Date().toISOString(),
+      expiresAt: Date.now() + OFFLINE_SNAPSHOT_TTL_MS,
+    };
+    localStorage.setItem(OFFLINE_STUDENT_SNAPSHOT_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function loadOfflineStudentSnapshot(): OfflineStudentSnapshot | null {
+  try {
+    const raw = localStorage.getItem(OFFLINE_STUDENT_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as OfflineStudentSnapshot;
+    if (
+      !parsed?.user?.uid ||
+      parsed.user.role !== 'student' ||
+      !parsed.expiresAt ||
+      parsed.expiresAt < Date.now()
+    ) {
+      localStorage.removeItem(OFFLINE_STUDENT_SNAPSHOT_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearOfflineStudentSnapshot(): void {
+  try {
+    localStorage.removeItem(OFFLINE_STUDENT_SNAPSHOT_KEY);
+  } catch {
+    // Ignore storage errors
   }
 }
 
@@ -80,6 +135,7 @@ export interface TeacherBootstrapData {
 
 export interface StudentDashboardData {
   classes: LmsClass[];
+  teacherNames?: string[];
   assignments: AssignmentConfig[];
   attempts: ExamAttemptRecord[];
   labReports: LabReportRecord[];
@@ -128,6 +184,15 @@ export const lmsApi = {
 
   getMe: () => apiFetch<{ user: AuthUserProfile; mustChangePassword: boolean }>('/api/auth/me'),
 
+  studentLogin: async (fullName: string, studentCode: string): Promise<AuthResponse> => {
+    const res = await apiFetch<AuthResponse>('/api/auth/student-login', {
+      method: 'POST',
+      body: JSON.stringify({ fullName, studentCode }),
+    });
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
+
   login: async (identifier: string, password: string): Promise<AuthResponse> => {
     const res = await apiFetch<AuthResponse>('/api/auth/login', {
       method: 'POST',
@@ -137,44 +202,38 @@ export const lmsApi = {
     return res;
   },
 
-  register: async (payload: {
+  registerTeacher: async (payload: {
     displayName: string;
     username: string;
     email?: string;
     password: string;
-    requestedRole: 'student' | 'teacher';
-    classJoinCode?: string;
     schoolOrNote?: string;
   }): Promise<AuthResponse> => {
-    const res = await apiFetch<AuthResponse>('/api/auth/register', {
+    return apiFetch<AuthResponse>('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, requestedRole: 'teacher' }),
     });
-    if (res.token) setStoredToken(res.token);
-    return res;
   },
 
-  loginGoogle: async (idToken: string, requestedPortal: 'teacher' | 'student'): Promise<AuthResponse> => {
+  loginGoogleTeacher: async (idToken: string): Promise<AuthResponse> => {
     const res = await apiFetch<AuthResponse>('/api/auth/google', {
       method: 'POST',
-      body: JSON.stringify({ idToken, requestedPortal }),
+      body: JSON.stringify({ idToken, requestedPortal: 'teacher' }),
     });
     if (res.token) setStoredToken(res.token);
     return res;
   },
 
-  loginFirebase: async (payload: {
+  loginFirebaseTeacher: async (payload: {
     idToken: string;
-    requestedPortal: 'teacher' | 'student';
     displayName?: string;
     username?: string;
-    classJoinCode?: string;
     schoolOrNote?: string;
     isRegistration?: boolean;
   }): Promise<AuthResponse> => {
     const res = await apiFetch<AuthResponse>('/api/auth/firebase', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, requestedPortal: 'teacher' }),
     });
     if (res.token) setStoredToken(res.token);
     return res;
@@ -182,6 +241,7 @@ export const lmsApi = {
 
   logout: async () => {
     setStoredToken(null);
+    clearOfflineStudentSnapshot();
     return apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
   },
 
@@ -222,18 +282,16 @@ export const lmsApi = {
       method: 'DELETE',
     }),
 
-  // Students CRUD & Import
+  // Students CRUD, Excel Import & Safe Student Code Reissue (NO email/password)
   createStudent: (payload: {
     fullName: string;
     studentCode?: string;
     classId: string;
-    email?: string;
-    username?: string;
-    initialPassword?: string;
   }) =>
     apiFetch<{
       student: LmsStudentMember;
-      oneTimeCredentials: { username: string; studentCode: string; temporaryPassword: string };
+      isWeakCode: boolean;
+      weakReason?: string;
     }>('/api/teacher/students', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -241,13 +299,15 @@ export const lmsApi = {
 
   importStudents: (
     classId: string,
-    rows: { studentCode?: string; fullName?: string; email?: string; username?: string; initialPassword?: string }[]
+    rows: { studentCode?: string; fullName?: string; className?: string }[]
   ) =>
     apiFetch<{
       createdCount: number;
+      skippedCount: number;
       errorCount: number;
-      created: { student: LmsStudentMember; temporaryPassword: string }[];
-      errors: { rowIndex: number; message: string }[];
+      created: { student: LmsStudentMember; isWeakCode: boolean; weakReason?: string }[];
+      errors: { rowIndex: number; message: string; fullName?: string; studentCode?: string }[];
+      weakCodes: { rowIndex: number; studentCode: string; reason: string }[];
     }>('/api/teacher/students/import', {
       method: 'POST',
       body: JSON.stringify({ classId, rows }),
@@ -259,14 +319,17 @@ export const lmsApi = {
       body: JSON.stringify(payload),
     }),
 
-  resetStudentPassword: (id: string, customPassword?: string) =>
-    apiFetch<{ studentCode: string; username: string; temporaryPassword: string }>(
-      `/api/teacher/students/${id}/reset-password`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ customPassword }),
-      }
-    ),
+  reissueStudentCode: (id: string, customCode?: string) =>
+    apiFetch<{
+      student: LmsStudentMember;
+      previousCode: string;
+      newStudentCode: string;
+      isWeakCode: boolean;
+      weakReason?: string;
+    }>(`/api/teacher/students/${id}/reissue-code`, {
+      method: 'POST',
+      body: JSON.stringify({ customCode }),
+    }),
 
   deleteStudent: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/teacher/students/${id}`, { method: 'DELETE' }),
@@ -344,12 +407,6 @@ export const lmsApi = {
   // Student Routes
   getStudentDashboard: () => apiFetch<StudentDashboardData>('/api/student/dashboard'),
 
-  joinClassByCode: (joinCode: string) =>
-    apiFetch<{ cls: LmsClass }>('/api/student/join-class', {
-      method: 'POST',
-      body: JSON.stringify({ joinCode }),
-    }),
-
   markNotificationRead: (id: string) =>
     apiFetch<{ notification: TeacherNotification }>(`/api/student/notifications/${id}/read`, {
       method: 'POST',
@@ -394,8 +451,8 @@ export const lmsApi = {
   reviewAttempt: (attemptId: string) =>
     apiFetch<ReviewAttemptResponse>(`/api/attempts/${attemptId}/review`),
 
-  submitLabReport: (payload: Partial<LabReportRecord>) =>
-    apiFetch<{ report: LabReportRecord }>('/api/lab-reports', {
+  submitLabReport: (payload: Partial<LabReportRecord> & { clientMutationId?: string }) =>
+    apiFetch<{ report: LabReportRecord; deduplicated?: boolean }>('/api/lab-reports', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

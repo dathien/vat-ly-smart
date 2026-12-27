@@ -503,6 +503,7 @@ export async function syncOfflinePracticesToCloud(
         trials: item.trials,
         analysisAnswer: item.observation || '',
         conclusion: `${item.conclusion || 'Hoàn thành thực hành cục bộ.'} ${marker}`,
+        clientMutationId: item.clientMutationId,
       });
 
       // Đồng bộ Firestore CHỈ KHI Firebase Auth khớp UID hợp lệ

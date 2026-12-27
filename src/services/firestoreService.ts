@@ -141,6 +141,10 @@ export async function trySyncAuthProfileToFirestore(profile: AuthUserProfile): P
   synced: boolean;
   reason?: string;
 }> {
+  if (profile.role === 'student') {
+    return { synced: false, reason: 'Tài khoản học sinh do máy chủ LMS và giáo viên quản lý trực tiếp.' };
+  }
+
   const fbUser = auth.currentUser;
   if (!fbUser || fbUser.uid !== profile.uid) {
     return { synced: false, reason: 'Chưa có phiên Firebase Auth khớp UID để đồng bộ Firestore.' };
@@ -161,21 +165,15 @@ export async function trySyncAuthProfileToFirestore(profile: AuthUserProfile): P
         : 'password';
 
     if (!snap.exists()) {
-      // Tài khoản tự đăng ký qua client luôn giữ vai trò STUDENT hoặc pending_teacher (không tự nâng quyền admin/teacher)
-      const safeCreateRole: 'TEACHER' | 'STUDENT' =
-        profile.role === 'teacher' ? 'TEACHER' : 'STUDENT';
-      const safeCreateStatus: 'active' | 'pending_teacher' =
-        safeCreateRole === 'TEACHER' ? 'pending_teacher' : 'active';
-
       await setDoc(ref, {
         uid,
         email: clampStr(fbUser.email || profile.email, 160),
         username: clampStr(profile.username || fbUser.email?.split('@')[0] || uid, 64),
-        displayName: clampStr(profile.displayName || fbUser.displayName || 'Người dùng', 120),
-        role: safeCreateRole,
-        status: safeCreateStatus,
+        displayName: clampStr(profile.displayName || fbUser.displayName || 'Giáo viên', 120),
+        role: 'TEACHER',
+        status: 'pending_teacher',
         authProvider,
-        workspaceId: safeCreateRole === 'TEACHER' ? `ws_${uid}` : '',
+        workspaceId: `ws_${uid}`,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  AlertTriangle,
   Archive,
   CheckCircle2,
   Copy,
@@ -9,8 +10,10 @@ import {
   KeyRound,
   Lock,
   Plus,
+  Printer,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Unlock,
   Upload,
@@ -22,6 +25,12 @@ import {
 import { lmsApi } from '../../services/lmsApi';
 import { LmsClass, LmsStudentMember } from '../../types/lms';
 import { GradeLevel } from '../../types/physics';
+import {
+  generateClientStudentCodeSuggestion,
+  isWeakOrGuessableCode,
+  normalizeDisplayName,
+  normalizeStudentCode,
+} from '../../utils/studentIdentity';
 
 interface TeacherClassesStudentsProps {
   section: 'classes' | 'students';
@@ -32,20 +41,20 @@ interface TeacherClassesStudentsProps {
 
 interface ParsedImportRow {
   rowIndex: number;
-  studentCode: string;
   fullName: string;
-  email: string;
-  username: string;
-  initialPassword: string;
+  studentCode: string;
+  className: string;
   error?: string;
+  weakWarning?: string;
 }
 
-interface IssuedCredential {
-  studentCode: string;
-  fullName: string;
-  username: string;
-  temporaryPassword: string;
-  className: string;
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
@@ -69,14 +78,12 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
   } | null>(null);
   const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
 
-  // Student single add & filters
+  // Student single add & filters (NO email, NO password)
   const [filterClassId, setFilterClassId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [stuFullName, setStuFullName] = useState('');
   const [stuCode, setStuCode] = useState('');
   const [stuClassId, setStuClassId] = useState(classes[0]?.id || '');
-  const [stuEmail, setStuEmail] = useState('');
-  const [stuInitPass, setStuInitPass] = useState('');
 
   // Excel import state
   const [showImportPanel, setShowImportPanel] = useState(false);
@@ -85,18 +92,16 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
   const [importFileError, setImportFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // One-time credentials drawer (shown ONLY immediately after create/import/reset — never stored plaintext!)
-  const [issuedCredentials, setIssuedCredentials] = useState<IssuedCredential[]>([]);
-
-  // Student inline edit / transfer / comment
+  // Student inline edit / code change / transfer / comment
   const [editingStuId, setEditingStuId] = useState<string | null>(null);
   const [editStuName, setEditStuName] = useState('');
+  const [editStuCode, setEditStuCode] = useState('');
   const [editStuClassId, setEditStuClassId] = useState('');
   const [editStuComment, setEditStuComment] = useState('');
   const [confirmDeleteStuId, setConfirmDeleteStuId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err' | 'warn'; text: string } | null>(null);
 
   const activeStuClassId = stuClassId || classes[0]?.id || '';
   const activeImportClassId = importTargetClassId || classes[0]?.id || '';
@@ -210,6 +215,48 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
 
   // ==================== STUDENTS & EXCEL ====================
 
+  const validateImportRows = (rows: ParsedImportRow[]): ParsedImportRow[] => {
+    const existingCodes = new Set(students.map((s) => normalizeStudentCode(s.studentCode)));
+    const classNames = new Set(classes.map((c) => c.name.trim().toLowerCase()));
+    const seenCodes = new Map<string, number>();
+    for (const r of rows) {
+      const nc = r.studentCode ? normalizeStudentCode(r.studentCode) : '';
+      if (nc) seenCodes.set(nc, (seenCodes.get(nc) || 0) + 1);
+    }
+
+    return rows.map((r) => {
+      const cleanName = normalizeDisplayName(r.fullName);
+      const nc = r.studentCode ? normalizeStudentCode(r.studentCode) : '';
+      const clsTrim = r.className.trim();
+      let error: string | undefined;
+      let weakWarning: string | undefined;
+
+      if (!cleanName) {
+        error = 'Thiếu họ và tên';
+      } else if (clsTrim && !classNames.has(clsTrim.toLowerCase())) {
+        error = `Không có lớp "${clsTrim}"`;
+      } else if (nc) {
+        if (nc.length < 4) {
+          error = 'Mã HS < 4 ký tự';
+        } else if (existingCodes.has(nc)) {
+          error = `Đã tồn tại (${nc}) — không ghi đè`;
+        } else if ((seenCodes.get(nc) || 0) > 1) {
+          error = `Trùng trong file (${nc})`;
+        } else {
+          const weak = isWeakOrGuessableCode(nc);
+          if (weak.weak) weakWarning = weak.reason;
+        }
+      }
+
+      return {
+        ...r,
+        studentCode: nc,
+        error,
+        weakWarning,
+      };
+    });
+  };
+
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stuFullName.trim() || !activeStuClassId) return;
@@ -220,28 +267,21 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
         fullName: stuFullName.trim(),
         studentCode: stuCode.trim() || undefined,
         classId: activeStuClassId,
-        email: stuEmail.trim() || undefined,
-        initialPassword: stuInitPass.trim() || undefined,
       });
-      const clsNameLabel = classes.find((c) => c.id === activeStuClassId)?.name || activeStuClassId;
-      setIssuedCredentials((prev) => [
-        {
-          studentCode: res.oneTimeCredentials.studentCode,
-          fullName: res.student.fullName,
-          username: res.oneTimeCredentials.username,
-          temporaryPassword: res.oneTimeCredentials.temporaryPassword,
-          className: clsNameLabel,
-        },
-        ...prev,
-      ]);
       setStuFullName('');
       setStuCode('');
-      setStuEmail('');
-      setStuInitPass('');
-      setFeedback({
-        type: 'ok',
-        text: `Đã tạo tài khoản học sinh ${res.student.fullName} (${res.oneTimeCredentials.studentCode}). Tải phiếu tài khoản tạm bên dưới trước khi đóng.`,
-      });
+      const clsLabel = classes.find((c) => c.id === activeStuClassId)?.name || activeStuClassId;
+      if (res.isWeakCode && res.weakReason) {
+        setFeedback({
+          type: 'warn',
+          text: `Đã tạo học sinh ${res.student.fullName} (Mã: ${res.student.studentCode}, Lớp ${clsLabel}). Lưu ý: ${res.weakReason}`,
+        });
+      } else {
+        setFeedback({
+          type: 'ok',
+          text: `Đã tạo học sinh ${res.student.fullName} · Mã học sinh: ${res.student.studentCode} · Lớp ${clsLabel}.`,
+        });
+      }
       onRefresh();
     } catch (err: unknown) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Không thể tạo học sinh.' });
@@ -251,20 +291,19 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
   };
 
   const handleDownloadTemplate = () => {
+    const sampleClass = classes[0]?.name || '11A1';
     const sampleRows = [
       {
-        studentCode: 'HS1103',
-        fullName: 'Nguyễn Hoàng Anh',
-        email: 'anhnh11a1@student.edu.vn',
-        username: 'hs1103',
-        initialPassword: '',
+        STT: 1,
+        'Họ và tên': 'Nguyễn Văn An',
+        'Mã học sinh': '',
+        Lớp: sampleClass,
       },
       {
-        studentCode: 'HS1104',
-        fullName: 'Trần Bảo Ngọc',
-        email: 'ngoctb11a1@student.edu.vn',
-        username: 'hs1104',
-        initialPassword: '',
+        STT: 2,
+        'Họ và tên': 'Trần Bảo Ngọc',
+        'Mã học sinh': 'HS11-8K4M9Q',
+        Lớp: sampleClass,
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sampleRows);
@@ -293,9 +332,6 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
         return;
       }
 
-      const existingCodes = new Set(students.map((s) => s.studentCode.toUpperCase()));
-      const seenCodes = new Set<string>();
-
       const parsed: ParsedImportRow[] = rawRows.map((raw, idx) => {
         const getCol = (...keys: string[]) => {
           for (const k of Object.keys(raw)) {
@@ -306,38 +342,57 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
           }
           return '';
         };
-        const fullName = getCol('fullName', 'họ tên', 'họ và tên', 'ho ten', 'name');
-        const studentCode = getCol('studentCode', 'mã hs', 'mã học sinh', 'ma hs', 'code').toUpperCase();
-        const email = getCol('email');
-        const username = getCol('username', 'tên đăng nhập', 'ten dang nhap').toLowerCase() || studentCode.toLowerCase();
-        const initialPassword = getCol('initialPassword', 'mật khẩu', 'mat khau', 'password');
-
-        let error: string | undefined;
-        if (!fullName) {
-          error = 'Thiếu họ tên';
-        } else if (studentCode && (existingCodes.has(studentCode) || seenCodes.has(studentCode))) {
-          error = `Trùng mã HS ${studentCode}`;
-        }
-        if (studentCode) seenCodes.add(studentCode);
+        const fullName = getCol('Họ và tên', 'họ tên', 'ho va ten', 'ho ten', 'fullName', 'name');
+        const studentCode = getCol('Mã học sinh', 'mã hs', 'ma hoc sinh', 'ma hs', 'studentCode', 'code');
+        const className = getCol('Lớp', 'lop', 'class', 'className', 'lớp học');
 
         return {
           rowIndex: idx + 1,
-          studentCode,
           fullName,
-          email,
-          username,
-          initialPassword,
-          error,
+          studentCode,
+          className,
         };
       });
 
-      setImportRows(parsed);
+      setImportRows(validateImportRows(parsed));
       setShowImportPanel(true);
     } catch {
       setImportFileError('Không đọc được tệp Excel. Hãy sử dụng đúng tệp .xlsx hoặc .csv theo mẫu.');
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handleEditImportRow = (
+    rowIndex: number,
+    field: 'fullName' | 'studentCode' | 'className',
+    value: string
+  ) => {
+    setImportRows((prev) => {
+      const next = prev.map((r) => (r.rowIndex === rowIndex ? { ...r, [field]: value } : r));
+      return validateImportRows(next);
+    });
+  };
+
+  const handleAutoFillBlankImportCodes = () => {
+    const targetCls = classes.find((c) => c.id === activeImportClassId);
+    const used = new Set(students.map((s) => normalizeStudentCode(s.studentCode)));
+    importRows.forEach((r) => {
+      if (r.studentCode) used.add(normalizeStudentCode(r.studentCode));
+    });
+    const next = importRows.map((r) => {
+      if (r.studentCode.trim()) return r;
+      const clsMatch = r.className
+        ? classes.find((c) => c.name.trim().toLowerCase() === r.className.trim().toLowerCase())
+        : targetCls;
+      let code = generateClientStudentCodeSuggestion(clsMatch?.grade || 11);
+      while (used.has(code)) {
+        code = generateClientStudentCodeSuggestion(clsMatch?.grade || 11);
+      }
+      used.add(code);
+      return { ...r, studentCode: code };
+    });
+    setImportRows(validateImportRows(next));
   };
 
   const handleConfirmBatchImport = async () => {
@@ -349,29 +404,24 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
       const res = await lmsApi.importStudents(
         activeImportClassId,
         validRows.map((r) => ({
-          studentCode: r.studentCode || undefined,
           fullName: r.fullName,
-          email: r.email || undefined,
-          username: r.username || undefined,
-          initialPassword: r.initialPassword || undefined,
+          studentCode: r.studentCode || undefined,
+          className: r.className || undefined,
         }))
       );
-      const clsNameLabel = classes.find((c) => c.id === activeImportClassId)?.name || activeImportClassId;
-      const creds: IssuedCredential[] = res.created.map((item) => ({
-        studentCode: item.student.studentCode,
-        fullName: item.student.fullName,
-        username: item.student.username,
-        temporaryPassword: item.temporaryPassword,
-        className: clsNameLabel,
-      }));
-      setIssuedCredentials((prev) => [...creds, ...prev]);
       setImportRows([]);
       setShowImportPanel(false);
+      const weakNote =
+        res.weakCodes && res.weakCodes.length > 0
+          ? ` Có ${res.weakCodes.length} mã dễ đoán nên cân nhắc cấp lại.`
+          : '';
+      const skipNote =
+        res.skippedCount > 0 || res.errorCount > 0
+          ? ` (${res.skippedCount || res.errorCount} dòng trùng/lỗi được bỏ qua, không ghi đè).`
+          : '';
       setFeedback({
-        type: 'ok',
-        text: `Đã nhập thành công ${res.createdCount} học sinh${
-          res.errorCount > 0 ? ` (${res.errorCount} dòng bị bỏ qua do trùng mã)` : ''
-        }. Phiên đăng nhập giáo viên vẫn giữ nguyên.`,
+        type: res.weakCodes?.length ? 'warn' : 'ok',
+        text: `Đã nhập thành công ${res.createdCount} học sinh.${skipNote}${weakNote}`,
       });
       onRefresh();
     } catch (err: unknown) {
@@ -381,64 +431,102 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
     }
   };
 
-  const handleDownloadOneTimeCredentials = () => {
-    if (issuedCredentials.length === 0) return;
-    const rows = issuedCredentials.map((c, idx) => ({
-      STT: idx + 1,
-      Lop: c.className,
-      MaHocSinh: c.studentCode,
-      HoTen: c.fullName,
-      TenDangNhap: c.username,
-      MatKhauTamThoi: c.temporaryPassword,
-      GhiChu: 'Học sinh đổi mật khẩu sau khi đăng nhập lần đầu',
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'TaiKhoanTamThoi');
-    XLSX.writeFile(wb, `Phieu_Tai_Khoan_Hoc_Sinh_${new Date().toISOString().slice(0, 10)}.xlsx`);
-  };
-
-  const handleExportStudentRoster = () => {
+  const handleExportStudentAccounts = () => {
     const rows = filteredStudents.map((s, idx) => ({
       STT: idx + 1,
-      MaHocSinh: s.studentCode,
-      HoTen: s.fullName,
-      TenDangNhap: s.username,
-      Email: s.email || '',
-      Lop: classes.find((c) => c.id === s.classId)?.name || s.classId,
-      TrangThai: s.status === 'active' ? 'Đang học' : 'Đã khóa',
-      SoThiNghiemHoanThanh: s.completedLabIds.length,
-      NhanXetGiaoVien: s.teacherComment || '',
+      'Họ và tên': s.fullName,
+      'Mã học sinh': s.studentCode,
+      Lớp: classes.find((c) => c.id === s.classId)?.name || s.classId,
+      'Trạng thái': s.status === 'active' ? 'Đang học' : 'Đã khóa',
+      'Số TN hoàn thành': s.completedLabIds.length,
+      'Cảnh báo mã': s.isWeakCode ? 'Mã dễ đoán — nên cấp lại' : 'An toàn',
+      'Nhận xét GV': s.teacherComment || '',
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'DanhSachLop');
-    XLSX.writeFile(wb, `DanhSach_HocSinh_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.utils.book_append_sheet(wb, ws, 'TaiKhoanHocSinh');
+    XLSX.writeFile(wb, `DanhSach_TaiKhoan_HocSinh_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
-  const handleResetStudentPassword = async (stu: LmsStudentMember) => {
+  const handlePrintStudentCards = () => {
+    if (filteredStudents.length === 0) return;
+    const classMap = new Map(classes.map((c) => [c.id, c]));
+    const cardsHtml = filteredStudents
+      .map((s, idx) => {
+        const cls = classMap.get(s.classId);
+        return `
+          <div class="card">
+            <div class="card-head">PHYSICS LAB SMART 2026 · PHIẾU ĐĂNG NHẬP</div>
+            <div class="card-name">${idx + 1}. ${escapeHtml(s.fullName)}</div>
+            <div class="card-row"><span>Lớp:</span> <strong>${escapeHtml(cls?.name || s.classId)}</strong></div>
+            <div class="card-row"><span>Mã học sinh:</span> <strong class="code">${escapeHtml(s.studentCode)}</strong></div>
+            <div class="card-row"><span>Giáo viên:</span> <span>${escapeHtml(cls?.teacherName || '')}</span></div>
+            <div class="card-note">Đăng nhập bằng đúng Họ và tên + Mã học sinh. Không chia sẻ mã cho bạn khác.</div>
+          </div>`;
+      })
+      .join('');
+
+    const html = `<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>Phiếu đăng nhập học sinh - PHYSICS LAB SMART 2026</title>
+<style>
+  @page { size: A4; margin: 12mm; }
+  body { font-family: Arial, sans-serif; color: #0f172a; margin: 0; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p.sub { font-size: 11px; color: #475569; margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .card { border: 1px dashed #64748b; border-radius: 8px; padding: 10px 12px; break-inside: avoid; }
+  .card-head { font-size: 9px; font-weight: 700; color: #1d4ed8; letter-spacing: 0.4px; margin-bottom: 6px; }
+  .card-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+  .card-row { font-size: 12px; margin: 2px 0; }
+  .code { font-family: "Courier New", monospace; font-size: 14px; color: #4338ca; background: #eef2ff; padding: 1px 6px; border-radius: 4px; }
+  .card-note { font-size: 9.5px; color: #475569; margin-top: 6px; border-top: 1px solid #e2e8f0; padding-top: 4px; }
+</style>
+</head>
+<body>
+  <h1>DANH SÁCH PHÁT TÀI KHOẢN HỌC SINH — PHYSICS LAB SMART 2026</h1>
+  <p class="sub">Ngày in: ${new Date().toLocaleDateString('vi-VN')} · Tổng số: ${filteredStudents.length} học sinh</p>
+  <div class="grid">${cardsHtml}</div>
+</body>
+</html>`;
+
+    const existing = document.getElementById('pls-print-frame');
+    if (existing) existing.remove();
+    const iframe = document.createElement('iframe');
+    iframe.id = 'pls-print-frame';
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow?.document;
+    if (!doc) return;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => iframe.remove(), 1500);
+    }, 150);
+  };
+
+  const handleReissueStudentCode = async (stu: LmsStudentMember) => {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await lmsApi.resetStudentPassword(stu.id);
-      const clsNameLabel = classes.find((c) => c.id === stu.classId)?.name || stu.classId;
-      setIssuedCredentials((prev) => [
-        {
-          studentCode: res.studentCode,
-          fullName: stu.fullName,
-          username: res.username,
-          temporaryPassword: res.temporaryPassword,
-          className: clsNameLabel,
-        },
-        ...prev,
-      ]);
+      const res = await lmsApi.reissueStudentCode(stu.id);
       setFeedback({
         type: 'ok',
-        text: `Đã đặt lại mật khẩu tạm một lần cho học sinh ${stu.fullName} (${res.studentCode}). Phiên giáo viên không bị ảnh hưởng.`,
+        text: `Đã cấp mã học sinh mới cho ${stu.fullName}: ${res.newStudentCode} (mã cũ ${res.previousCode} đã hết hiệu lực). Toàn bộ điểm số và lịch sử vẫn giữ nguyên.`,
       });
       onRefresh();
     } catch (err: unknown) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Không thể đặt lại mật khẩu.' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Không thể cấp lại mã học sinh.' });
     } finally {
       setBusy(false);
     }
@@ -446,13 +534,19 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
 
   const handleSaveStudentEdit = async (stu: LmsStudentMember) => {
     setBusy(true);
+    setFeedback(null);
     try {
       await lmsApi.updateStudent(stu.id, {
         fullName: editStuName.trim() || stu.fullName,
+        studentCode: editStuCode.trim() ? normalizeStudentCode(editStuCode) : stu.studentCode,
         classId: editStuClassId || stu.classId,
         teacherComment: editStuComment,
       });
       setEditingStuId(null);
+      setFeedback({
+        type: 'ok',
+        text: 'Đã cập nhật thông tin học sinh. Toàn bộ điểm số và báo cáo thực hành vẫn được giữ nguyên.',
+      });
       onRefresh();
     } catch (err: unknown) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Lỗi cập nhật học sinh.' });
@@ -733,7 +827,7 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
             Quản lý Tài khoản Học sinh & Nhập Excel
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Tạo học sinh lẻ, nhập hàng loạt từ Excel (.xlsx), đặt lại mật khẩu tạm an toàn, chuyển lớp và xuất danh sách.
+            Học sinh đăng nhập chỉ bằng Họ tên & Mã học sinh. Không cần email hoặc mật khẩu.
           </p>
         </div>
 
@@ -758,10 +852,17 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
             <Upload className="w-4 h-4" /> Nhập từ Excel
           </button>
           <button
-            onClick={handleExportStudentRoster}
+            onClick={handleExportStudentAccounts}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
           >
-            <Download className="w-4 h-4" /> Xuất danh sách (.xlsx)
+            <Download className="w-4 h-4" /> Xuất Excel TK
+          </button>
+          <button
+            onClick={handlePrintStudentCards}
+            disabled={filteredStudents.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 text-xs font-semibold"
+          >
+            <Printer className="w-4 h-4" /> In phiếu phát HS
           </button>
         </div>
       </div>
@@ -771,6 +872,8 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
           className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
             feedback.type === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : feedback.type === 'warn'
+              ? 'bg-amber-50 border-amber-300 text-amber-900'
               : 'bg-rose-50 border-rose-200 text-rose-800'
           }`}
         >
@@ -787,73 +890,26 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
         </div>
       )}
 
-      {/* One-time credentials export card (no plaintext stored permanently) */}
-      {issuedCredentials.length > 0 && (
-        <div className="bg-amber-50 border border-amber-300 rounded-xl p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-amber-950">
-                Phiếu Tài khoản & Mật khẩu Tạm Thời (Chỉ hiển thị một lần)
-              </h2>
-              <p className="text-xs text-amber-900">
-                Hệ thống băm mật khẩu an toàn trên máy chủ và không lưu mật khẩu thô. Hãy xuất ngay tệp Excel để phát cho học sinh.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleDownloadOneTimeCredentials}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
-              >
-                <Download className="w-3.5 h-3.5" /> Tải phiếu Excel tài khoản
-              </button>
-              <button
-                onClick={() => setIssuedCredentials([])}
-                className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-900"
-              >
-                Ẩn phiếu
-              </button>
-            </div>
-          </div>
-          <div className="overflow-x-auto bg-white rounded-lg border border-amber-200">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-amber-100/60 text-amber-950">
-                <tr>
-                  <th className="px-3 py-2">Lớp</th>
-                  <th className="px-3 py-2">Mã HS</th>
-                  <th className="px-3 py-2">Họ tên</th>
-                  <th className="px-3 py-2">Tên đăng nhập</th>
-                  <th className="px-3 py-2">Mật khẩu tạm thời</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-amber-100">
-                {issuedCredentials.map((c, idx) => (
-                  <tr key={`${c.studentCode}-${idx}`}>
-                    <td className="px-3 py-1.5 font-semibold">{c.className}</td>
-                    <td className="px-3 py-1.5 font-mono text-indigo-700">{c.studentCode}</td>
-                    <td className="px-3 py-1.5">{c.fullName}</td>
-                    <td className="px-3 py-1.5 font-mono">{c.username}</td>
-                    <td className="px-3 py-1.5 font-mono font-bold text-rose-700">{c.temporaryPassword}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Excel Preview Drawer */}
+      {/* Excel Preview Drawer with Inline Editing & Duplicate Detection */}
       {showImportPanel && importRows.length > 0 && (
         <div className="bg-white border border-emerald-300 rounded-xl p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Xem trước dữ liệu nhập từ Excel ({importRows.length} dòng)
+                Xem trước & Chỉnh sửa danh sách Excel ({importRows.length} dòng)
               </h2>
               <p className="text-xs text-slate-600">
-                Kiểm tra lỗi trùng mã/thiếu tên trước khi xác nhận tạo tài khoản vào lớp đã chọn.
+                Hệ thống không tự ghi đè học sinh đã tồn tại. Dòng để trống Mã học sinh sẽ được tự sinh mã bảo mật duy nhất.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAutoFillBlankImportCodes}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> Tự sinh mã cho ô trống
+              </button>
               <select
                 value={activeImportClassId}
                 onChange={(e) => setImportTargetClassId(e.target.value)}
@@ -861,17 +917,17 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
               >
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
-                    Nhập vào lớp {c.name}
+                    Lớp mặc định: {c.name}
                   </option>
                 ))}
               </select>
               <button
                 onClick={handleConfirmBatchImport}
-                disabled={busy || importRows.filter((r) => !r.error).length === 0}
+                disabled={busy || importRows.filter((r) => !r.error && r.fullName.trim()).length === 0}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                Xác nhận nhập {importRows.filter((r) => !r.error).length} học sinh hợp lệ
+                Xác nhận nhập {importRows.filter((r) => !r.error && r.fullName.trim()).length} học sinh hợp lệ
               </button>
               <button
                 onClick={() => {
@@ -885,29 +941,54 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
             </div>
           </div>
 
-          <div className="max-h-64 overflow-y-auto border border-slate-200 rounded-lg">
+          <div className="max-h-72 overflow-y-auto border border-slate-200 rounded-lg">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 text-slate-700 sticky top-0">
                 <tr>
-                  <th className="px-3 py-2">Dòng</th>
-                  <th className="px-3 py-2">Mã HS</th>
-                  <th className="px-3 py-2">Họ tên</th>
-                  <th className="px-3 py-2">Tên đăng nhập</th>
-                  <th className="px-3 py-2">Email</th>
-                  <th className="px-3 py-2">Trạng thái</th>
+                  <th className="px-3 py-2 w-12">STT</th>
+                  <th className="px-3 py-2">Họ và tên</th>
+                  <th className="px-3 py-2">Mã học sinh</th>
+                  <th className="px-3 py-2 w-28">Lớp</th>
+                  <th className="px-3 py-2">Kiểm tra</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {importRows.map((r) => (
-                  <tr key={r.rowIndex} className={r.error ? 'bg-rose-50' : ''}>
+                  <tr
+                    key={r.rowIndex}
+                    className={r.error ? 'bg-rose-50/70' : r.weakWarning ? 'bg-amber-50/60' : ''}
+                  >
                     <td className="px-3 py-1.5 font-mono">{r.rowIndex}</td>
-                    <td className="px-3 py-1.5 font-mono">{r.studentCode || '(Tự sinh)'}</td>
-                    <td className="px-3 py-1.5 font-semibold">{r.fullName || '—'}</td>
-                    <td className="px-3 py-1.5 font-mono">{r.username || '(Tự sinh)'}</td>
-                    <td className="px-3 py-1.5">{r.email || '—'}</td>
+                    <td className="px-2 py-1.5">
+                      <input
+                        value={r.fullName}
+                        onChange={(e) => handleEditImportRow(r.rowIndex, 'fullName', e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-xs"
+                      />
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <input
+                        value={r.studentCode}
+                        onChange={(e) => handleEditImportRow(r.rowIndex, 'studentCode', e.target.value)}
+                        placeholder="(Tự sinh)"
+                        className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-xs font-mono uppercase"
+                      />
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <input
+                        value={r.className}
+                        onChange={(e) => handleEditImportRow(r.rowIndex, 'className', e.target.value)}
+                        placeholder={classes.find((c) => c.id === activeImportClassId)?.name || ''}
+                        className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-xs"
+                      />
+                    </td>
                     <td className="px-3 py-1.5">
                       {r.error ? (
                         <span className="text-rose-700 font-semibold">{r.error}</span>
+                      ) : r.weakWarning ? (
+                        <span className="text-amber-800 font-medium inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Mã dễ đoán
+                        </span>
                       ) : (
                         <span className="text-emerald-700 font-semibold">Hợp lệ</span>
                       )}
@@ -921,11 +1002,11 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Single Student Form */}
+        {/* Single Student Form (NO email, NO password) */}
         <form onSubmit={handleCreateStudent} className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
           <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
             <UserPlus className="w-4 h-4 text-indigo-600" />
-            Thêm học sinh & Cấp tài khoản
+            Thêm học sinh thủ công
           </div>
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">Lớp học *</label>
@@ -947,46 +1028,43 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
               required
               value={stuFullName}
               onChange={(e) => setStuFullName(e.target.value)}
-              placeholder="Nguyễn Minh Khang"
+              placeholder="Nguyễn Văn An"
               className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm"
             />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">Mã HS (tùy chọn)</label>
-              <input
-                value={stuCode}
-                onChange={(e) => setStuCode(e.target.value)}
-                placeholder="HS1105"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono uppercase"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">Mật khẩu đầu (tùy chọn)</label>
-              <input
-                value={stuInitPass}
-                onChange={(e) => setStuInitPass(e.target.value)}
-                placeholder="Để trống tự sinh"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm"
-              />
-            </div>
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Email (tùy chọn)</label>
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-slate-700">Mã học sinh (tùy chọn)</label>
+              <button
+                type="button"
+                onClick={() => {
+                  const cls = classes.find((c) => c.id === activeStuClassId);
+                  setStuCode(generateClientStudentCodeSuggestion(cls?.grade || 11));
+                }}
+                className="text-[11px] font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1"
+              >
+                <Sparkles className="w-3 h-3" /> Tự sinh mã an toàn
+              </button>
+            </div>
             <input
-              type="email"
-              value={stuEmail}
-              onChange={(e) => setStuEmail(e.target.value)}
-              placeholder="email@student.edu.vn"
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm"
+              value={stuCode}
+              onChange={(e) => setStuCode(e.target.value)}
+              placeholder="Để trống để tự sinh mã khó đoán"
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono uppercase"
             />
+            {stuCode.trim() && isWeakOrGuessableCode(stuCode).weak && (
+              <p className="text-[11px] text-amber-800 flex items-center gap-1 pt-0.5">
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                {isWeakOrGuessableCode(stuCode).reason}
+              </p>
+            )}
           </div>
           <button
             type="submit"
             disabled={busy || !activeStuClassId}
             className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
           >
-            <Plus className="w-4 h-4" /> Tạo học sinh & Xuất mật khẩu tạm
+            <Plus className="w-4 h-4" /> Tạo tài khoản học sinh
           </button>
         </form>
 
@@ -998,7 +1076,7 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm theo họ tên, mã HS, tên đăng nhập..."
+                placeholder="Tìm theo họ tên hoặc mã học sinh..."
                 className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 text-xs"
               />
             </div>
@@ -1024,11 +1102,19 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
                 <div key={stu.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-indigo-700">
-                        <span className="font-mono">{stu.studentCode}</span> · Lớp {cls?.name || stu.classId} · @{stu.username}
+                      <div className="text-xs font-semibold text-indigo-700 flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono bg-indigo-50 px-1.5 py-0.5 rounded">{stu.studentCode}</span>
+                        <span>· Lớp {cls?.name || stu.classId}</span>
+                        {stu.isWeakCode && (
+                          <span
+                            title="Mã học sinh dễ đoán — khuyến nghị nhấn Cấp lại mã HS"
+                            className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded"
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5" /> Mã ngắn/dễ đoán
+                          </span>
+                        )}
                       </div>
-                      <h3 className="text-base font-bold text-slate-900 truncate">{stu.fullName}</h3>
-                      {stu.email && <div className="text-[11px] text-slate-500 truncate">{stu.email}</div>}
+                      <h3 className="text-base font-bold text-slate-900 truncate mt-1">{stu.fullName}</h3>
                     </div>
                     <span
                       className={`px-2 py-0.5 rounded text-[11px] font-semibold shrink-0 ${
@@ -1043,9 +1129,6 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
 
                   <div className="text-xs text-slate-600">
                     <strong>Thí nghiệm hoàn thành:</strong> {stu.completedLabIds.length} bài
-                    {stu.mustChangePassword && (
-                      <span className="ml-2 text-amber-700 font-semibold">· Chờ đổi MK lần đầu</span>
-                    )}
                   </div>
 
                   {isEditing ? (
@@ -1054,7 +1137,13 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
                         value={editStuName}
                         onChange={(e) => setEditStuName(e.target.value)}
                         className="w-full px-2.5 py-1.5 rounded border border-slate-200 text-xs bg-white"
-                        placeholder="Họ tên"
+                        placeholder="Họ và tên"
+                      />
+                      <input
+                        value={editStuCode}
+                        onChange={(e) => setEditStuCode(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 text-xs font-mono uppercase bg-white"
+                        placeholder="Mã học sinh"
                       />
                       <select
                         value={editStuClassId}
@@ -1063,7 +1152,7 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
                       >
                         {classes.map((c) => (
                           <option key={c.id} value={c.id}>
-                            Chuyển sang lớp {c.name}
+                            Lớp {c.name}
                           </option>
                         ))}
                       </select>
@@ -1119,6 +1208,7 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
                         onClick={() => {
                           setEditingStuId(stu.id);
                           setEditStuName(stu.fullName);
+                          setEditStuCode(stu.studentCode);
                           setEditStuClassId(stu.classId);
                           setEditStuComment(stu.teacherComment);
                         }}
@@ -1127,10 +1217,10 @@ export const TeacherClassesStudents: React.FC<TeacherClassesStudentsProps> = ({
                         Sửa / Chuyển lớp
                       </button>
                       <button
-                        onClick={() => handleResetStudentPassword(stu)}
+                        onClick={() => handleReissueStudentCode(stu)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
                       >
-                        <KeyRound className="w-3 h-3" /> Cấp lại MK
+                        <KeyRound className="w-3 h-3" /> Cấp lại mã HS
                       </button>
                       <button
                         onClick={() => handleToggleStudentLock(stu)}

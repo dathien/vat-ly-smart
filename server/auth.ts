@@ -54,7 +54,18 @@ export interface SessionPayload {
   uid: string;
   role: LmsRole;
   isAdmin: boolean;
+  ver?: number;
   exp: number;
+}
+
+export function generateSecureStudentCode(grade?: 10 | 11 | 12 | number): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += alphabet[crypto.randomInt(0, alphabet.length)];
+  }
+  const prefix = grade && [10, 11, 12].includes(Number(grade)) ? `HS${grade}` : 'HS';
+  return `${prefix}-${suffix}`;
 }
 
 export function signSessionToken(payload: Omit<SessionPayload, 'exp'>, ttlHours = 24 * 7): string {
@@ -174,4 +185,85 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
     name: payload.name || payload.email || 'Người dùng Firebase',
     signInProvider: payload.firebase?.sign_in_provider || 'firebase',
   };
+}
+
+// =========================================================================
+// RATE LIMITER CHỐNG DÒ MÃ HỌC SINH HÀNG LOẠT (Sliding Window in Memory)
+// =========================================================================
+interface RateBucket {
+  count: number;
+  windowStartMs: number;
+  blockedUntilMs: number;
+}
+
+const ipFailBuckets = new Map<string, RateBucket>();
+const nameFailBuckets = new Map<string, RateBucket>();
+
+const IP_WINDOW_MS = 15 * 60 * 1000;
+const IP_MAX_FAILS = 10;
+const IP_BLOCK_MS = 15 * 60 * 1000;
+
+const NAME_WINDOW_MS = 10 * 60 * 1000;
+const NAME_MAX_FAILS = 5;
+const NAME_BLOCK_MS = 10 * 60 * 1000;
+
+export function checkStudentLoginRateLimit(
+  clientIp: string,
+  normName: string
+): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const ipKey = clientIp || 'unknown';
+  const ipBucket = ipFailBuckets.get(ipKey);
+  if (ipBucket && ipBucket.blockedUntilMs > now) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.ceil((ipBucket.blockedUntilMs - now) / 1000),
+    };
+  }
+  const nameKey = `${ipKey}::${normName}`;
+  const nameBucket = nameFailBuckets.get(nameKey);
+  if (nameBucket && nameBucket.blockedUntilMs > now) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.ceil((nameBucket.blockedUntilMs - now) / 1000),
+    };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+export function recordStudentLoginFailure(clientIp: string, normName: string): void {
+  const now = Date.now();
+  const ipKey = clientIp || 'unknown';
+  const ipPrev = ipFailBuckets.get(ipKey);
+  const ipNext: RateBucket =
+    !ipPrev || now - ipPrev.windowStartMs > IP_WINDOW_MS
+      ? { count: 1, windowStartMs: now, blockedUntilMs: 0 }
+      : { ...ipPrev, count: ipPrev.count + 1 };
+  if (ipNext.count >= IP_MAX_FAILS) {
+    ipNext.blockedUntilMs = now + IP_BLOCK_MS;
+  }
+  ipFailBuckets.set(ipKey, ipNext);
+
+  if (normName) {
+    const nameKey = `${ipKey}::${normName}`;
+    const nPrev = nameFailBuckets.get(nameKey);
+    const nNext: RateBucket =
+      !nPrev || now - nPrev.windowStartMs > NAME_WINDOW_MS
+        ? { count: 1, windowStartMs: now, blockedUntilMs: 0 }
+        : { ...nPrev, count: nPrev.count + 1 };
+    if (nNext.count >= NAME_MAX_FAILS) {
+      nNext.blockedUntilMs = now + NAME_BLOCK_MS;
+    }
+    nameFailBuckets.set(nameKey, nNext);
+  }
+}
+
+export function clearStudentLoginFailures(clientIp: string, normName: string): void {
+  const ipKey = clientIp || 'unknown';
+  nameFailBuckets.delete(`${ipKey}::${normName}`);
+}
+
+export function resetAllRateLimitsForTest(): void {
+  ipFailBuckets.clear();
+  nameFailBuckets.clear();
 }

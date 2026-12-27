@@ -61,14 +61,14 @@ export const ManagementSuite: React.FC<ManagementSuiteProps> = ({
   onEnterExamRoom,
   onNavigate,
 }) => {
-  // Unauthenticated gate -> show real Góc Giáo viên / Góc Học sinh login/register portals
+  // Unauthenticated gate -> show Góc Học sinh / Góc Giáo viên login portals
   if (!authUser) {
     return (
       <div className="space-y-4">
         <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-center gap-3 text-sm text-sky-950">
           <ShieldAlert className="w-5 h-5 text-sky-700 shrink-0" />
           <span>
-            Vui lòng đăng nhập qua <strong>Góc Giáo viên</strong> hoặc <strong>Góc Học sinh</strong> để truy cập dữ liệu lớp học, bài giao và phòng thi trực tuyến.
+            Học sinh đăng nhập bằng <strong>Họ và tên</strong> cùng <strong>Mã học sinh</strong> do giáo viên cấp. Giáo viên đăng nhập qua <strong>Góc Giáo viên</strong>.
           </span>
         </div>
         <AuthPortals
@@ -85,6 +85,7 @@ export const ManagementSuite: React.FC<ManagementSuiteProps> = ({
       <AccountCenterPanel
         currentUser={authUser}
         approvals={teacherData?.approvals || []}
+        studentClasses={studentData?.classes || []}
         onRefreshBootstrap={onRefreshData}
         onLoggedOut={onLoggedOut}
       />
@@ -121,6 +122,7 @@ export const ManagementSuite: React.FC<ManagementSuiteProps> = ({
           onEnterExamRoom={onEnterExamRoom}
           onOpenExperiment={onOpenExperiment}
           onNavigate={onNavigate}
+          onLoggedOut={onLoggedOut}
         />
       );
     }
@@ -200,6 +202,7 @@ export const ManagementSuite: React.FC<ManagementSuiteProps> = ({
       onEnterExamRoom={onEnterExamRoom}
       onOpenExperiment={onOpenExperiment}
       onNavigate={onNavigate}
+      onLoggedOut={onLoggedOut}
     />
   );
 };

@@ -11,11 +11,12 @@ export interface AuthUserProfile {
   role: LmsRole;
   isAdmin?: boolean;
   status: AccountStatus;
-  authProvider: 'google' | 'internal';
+  authProvider: 'google' | 'internal' | 'student_code';
   studentCode?: string;
   classIds: string[];
   createdAt: string;
   lastLoginAt?: string;
+  codeUpdatedAt?: string;
 }
 
 export interface TeacherApprovalRequest {
@@ -55,6 +56,8 @@ export interface LmsStudentMember {
   status: 'active' | 'locked';
   mustChangePassword?: boolean;
   hasPassword: boolean;
+  isWeakCode?: boolean;
+  codeUpdatedAt?: string;
   completedLabIds: string[];
   teacherComment: string;
   createdAt: string;

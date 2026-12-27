@@ -13,11 +13,20 @@ import type {
 } from '../src/types/lms.ts';
 import { INITIAL_EXAM_PAPERS, QUESTION_BANK_DATA } from '../src/data/knowledgeAndBank.ts';
 import { computeDefaultQuestionScores, resolveExamQuestions } from '../src/utils/examSync.ts';
+import {
+  isWeakOrGuessableCode,
+  normalizeDisplayName,
+  normalizeStudentCode,
+  normalizeStudentNameForAuth,
+} from '../src/utils/studentIdentity.ts';
 import { BOOTSTRAP_ADMIN_EMAIL, hashPassword } from './auth.ts';
 
 export interface StoredUserRecord {
   profile: AuthUserProfile;
   passwordHash?: string;
+  studentCodeHash?: string;
+  normalizedFullName?: string;
+  codeVersion?: number;
   mustChangePassword?: boolean;
 }
 
@@ -103,7 +112,6 @@ function createInitialState(): LmsDatabaseState {
     },
   ];
 
-  const defaultStudentHash = hashPassword('VatLy@2026');
   const defaultTeacherHash = hashPassword('GiaoVien@2026');
 
   const users: Record<string, StoredUserRecord> = {
@@ -114,34 +122,43 @@ function createInitialState(): LmsDatabaseState {
   };
 
   const students: LmsStudentMember[] = seededStudents.map((s) => {
+    const cleanName = normalizeDisplayName(s.name);
+    const normCode = normalizeStudentCode(s.code);
+    const weakCheck = isWeakOrGuessableCode(normCode);
     users[s.uid] = {
       profile: {
         uid: s.uid,
         username: s.username,
         email: s.email,
-        displayName: s.name,
+        displayName: cleanName,
         role: 'student',
         status: 'active',
-        authProvider: 'internal',
-        studentCode: s.code,
+        authProvider: 'student_code',
+        studentCode: normCode,
         classIds: [s.classId],
         createdAt: now,
+        codeUpdatedAt: now,
       },
-      passwordHash: defaultStudentHash,
+      studentCodeHash: hashPassword(normCode),
+      normalizedFullName: normalizeStudentNameForAuth(cleanName),
+      codeVersion: 1,
       mustChangePassword: false,
     };
 
     return {
-      id: `mem-${s.code.toLowerCase()}`,
+      id: `mem-${normCode.toLowerCase()}`,
       uid: s.uid,
-      studentCode: s.code,
+      studentCode: normCode,
       username: s.username,
-      fullName: s.name,
+      fullName: cleanName,
       email: s.email,
       classId: s.classId,
       teacherId: MASTER_TEACHER_UID,
       status: 'active',
-      hasPassword: true,
+      hasPassword: false,
+      mustChangePassword: false,
+      isWeakCode: weakCheck.weak,
+      codeUpdatedAt: now,
       completedLabIds: s.labs,
       teacherComment: 'Tích cực tham gia thực hành thí nghiệm ảo và phân tích đồ thị.',
       createdAt: now,
@@ -297,13 +314,145 @@ class LmsStore {
     this.state = this.load();
   }
 
+  private migrateStudentsInPlace(state: LmsDatabaseState): boolean {
+    let changed = false;
+    const now = new Date().toISOString();
+
+    for (const stu of state.students) {
+      const cleanName = normalizeDisplayName(stu.fullName);
+      const normCode = normalizeStudentCode(stu.studentCode || stu.username || stu.uid);
+      const weakCheck = isWeakOrGuessableCode(normCode);
+
+      if (stu.fullName !== cleanName) {
+        stu.fullName = cleanName;
+        changed = true;
+      }
+      if (stu.studentCode !== normCode) {
+        stu.studentCode = normCode;
+        changed = true;
+      }
+      if (stu.isWeakCode !== weakCheck.weak) {
+        stu.isWeakCode = weakCheck.weak;
+        changed = true;
+      }
+      if (stu.hasPassword) {
+        stu.hasPassword = false;
+        changed = true;
+      }
+      if (stu.mustChangePassword) {
+        stu.mustChangePassword = false;
+        changed = true;
+      }
+
+      const existing = state.users[stu.uid];
+      if (!existing) {
+        state.users[stu.uid] = {
+          profile: {
+            uid: stu.uid,
+            username: normCode.toLowerCase(),
+            email: stu.email || `${normCode.toLowerCase()}@student.local`,
+            displayName: cleanName,
+            role: 'student',
+            status: stu.status || 'active',
+            authProvider: 'student_code',
+            studentCode: normCode,
+            classIds: stu.classId ? [stu.classId] : [],
+            createdAt: stu.createdAt || now,
+            codeUpdatedAt: stu.codeUpdatedAt || now,
+          },
+          studentCodeHash: hashPassword(normCode),
+          normalizedFullName: normalizeStudentNameForAuth(cleanName),
+          codeVersion: 1,
+          mustChangePassword: false,
+        };
+        changed = true;
+      } else if (existing.profile.role === 'student') {
+        const normName = normalizeStudentNameForAuth(cleanName);
+        if (existing.profile.authProvider !== 'student_code') {
+          existing.profile.authProvider = 'student_code';
+          changed = true;
+        }
+        if (existing.profile.displayName !== cleanName) {
+          existing.profile.displayName = cleanName;
+          changed = true;
+        }
+        if (existing.profile.studentCode !== normCode) {
+          existing.profile.studentCode = normCode;
+          changed = true;
+        }
+        if (!existing.studentCodeHash) {
+          existing.studentCodeHash = hashPassword(normCode);
+          changed = true;
+        }
+        if (existing.normalizedFullName !== normName) {
+          existing.normalizedFullName = normName;
+          changed = true;
+        }
+        if (!existing.codeVersion) {
+          existing.codeVersion = 1;
+          changed = true;
+        }
+        if (existing.passwordHash) {
+          delete existing.passwordHash;
+          changed = true;
+        }
+        if (existing.mustChangePassword) {
+          existing.mustChangePassword = false;
+          changed = true;
+        }
+      }
+    }
+
+    // Migrate any orphan student user records not present in state.students
+    for (const rec of Object.values(state.users)) {
+      if (rec.profile.role !== 'student') continue;
+      const cleanName = normalizeDisplayName(rec.profile.displayName);
+      const normCode = normalizeStudentCode(rec.profile.studentCode || rec.profile.username);
+      const normName = normalizeStudentNameForAuth(cleanName);
+      if (rec.profile.authProvider !== 'student_code') {
+        rec.profile.authProvider = 'student_code';
+        changed = true;
+      }
+      if (rec.profile.displayName !== cleanName) {
+        rec.profile.displayName = cleanName;
+        changed = true;
+      }
+      if (normCode && rec.profile.studentCode !== normCode) {
+        rec.profile.studentCode = normCode;
+        changed = true;
+      }
+      if (normCode && !rec.studentCodeHash) {
+        rec.studentCodeHash = hashPassword(normCode);
+        changed = true;
+      }
+      if (rec.normalizedFullName !== normName) {
+        rec.normalizedFullName = normName;
+        changed = true;
+      }
+      if (!rec.codeVersion) {
+        rec.codeVersion = 1;
+        changed = true;
+      }
+      if (rec.passwordHash) {
+        delete rec.passwordHash;
+        changed = true;
+      }
+      if (rec.mustChangePassword) {
+        rec.mustChangePassword = false;
+        changed = true;
+      }
+    }
+
+    return changed;
+  }
+
   private load(): LmsDatabaseState {
     try {
       if (fs.existsSync(DB_PATH)) {
         const raw = fs.readFileSync(DB_PATH, 'utf8');
         const parsed = JSON.parse(raw) as Partial<LmsDatabaseState>;
         const base = createInitialState();
-        return {
+        const loaded: LmsDatabaseState = {
           users: parsed.users || base.users,
           teacherApprovals: parsed.teacherApprovals || [],
           classes: parsed.classes || base.classes,
@@ -314,6 +463,10 @@ class LmsStore {
           labReports: parsed.labReports || [],
           notifications: parsed.notifications || base.notifications,
         };
+        if (this.migrateStudentsInPlace(loaded)) {
+          this.persist(loaded);
+        }
+        return loaded;
       }
     } catch (err) {
       console.error('Lỗi đọc dữ liệu LMS, khởi tạo lại mặc định:', err);

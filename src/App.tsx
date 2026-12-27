@@ -47,11 +47,15 @@ const Space3DPage = React.lazy(() =>
   import('./components/space3d/Space3DPage').then((m) => ({ default: m.Space3DPage }))
 );
 import {
+  clearOfflineStudentSnapshot,
   examPapersToVariants,
   lmsApi,
+  loadOfflineStudentSnapshot,
+  saveOfflineStudentSnapshot,
   StudentDashboardData,
   TeacherBootstrapData,
 } from './services/lmsApi';
+import { syncOfflinePracticesToCloud } from './services/offlinePackManager';
 import { AuthUserProfile } from './types/lms';
 import {
   ExamPaper,
@@ -269,9 +273,10 @@ export default function App() {
         const sData = await lmsApi.getStudentDashboard();
         setStudentData(sData);
         setTeacherData(null);
+        saveOfflineStudentSnapshot(user, sData);
       }
     } catch {
-      // Handle quietly if token expired
+      // Handle quietly if token expired or offline
     }
   }, []);
 
@@ -279,7 +284,6 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
 
-    // Khi ngoại tuyến, không gọi mạng Firebase/API để tránh phát sinh lỗi không cần thiết
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       void testFirestoreConnection()
         .then((diag) => {
@@ -301,25 +305,30 @@ export default function App() {
         .catch(() => {
           // Not logged in on LMS yet
         });
+    } else {
+      // Offline continuation ONLY for an already-authenticated student session snapshot (never simulates a new login)
+      const cached = loadOfflineStudentSnapshot();
+      if (mounted && cached) {
+        setAuthUser(cached.user);
+        setStudentData(cached.dashboard);
+        setMustChangePassword(false);
+      }
     }
 
     const unsubFirebase = subscribeFirebaseAuth((fbUser) => {
       if (!mounted || !fbUser) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      // Chỉ đồng bộ token nếu session LMS hiện chưa khôi phục được
+      // Chỉ đồng bộ phiên Firebase cho Cổng Giáo viên (học sinh không dùng Firebase/Google Auth)
       lmsApi.getMe().catch(async () => {
         try {
           const idToken = await fbUser.getIdToken();
-          const res = await lmsApi.loginFirebase({
-            idToken,
-            requestedPortal: 'student',
-          });
+          const res = await lmsApi.loginFirebaseTeacher({ idToken });
           if (mounted && res.user) {
             setAuthUser(res.user);
             void refreshLmsData(res.user);
           }
         } catch {
-          // Bỏ qua nếu tài khoản đang pending_teacher hoặc chưa kích hoạt
+          // Bỏ qua nếu tài khoản đang pending_teacher hoặc không phải giáo viên
         }
       });
     });
@@ -329,6 +338,24 @@ export default function App() {
       unsubFirebase();
     };
   }, [refreshLmsData]);
+
+  // Auto-sync queued offline lab reports when transitioning back online while authenticated
+  useEffect(() => {
+    if (!isOnline || !authUser) return;
+    let cancelled = false;
+    void syncOfflinePracticesToCloud(authUser)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.attempted > 0) {
+          setSyncResult(res.failed === 0 ? 'success' : 'error');
+          void refreshLmsData(authUser);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, authUser, refreshLmsData, setSyncResult]);
 
   // Auto-sync teacher exam variants to server whenever teacher is active or exams update (chỉ khi đang trực tuyến)
   useEffect(() => {
@@ -424,6 +451,7 @@ export default function App() {
 
   const handleLoggedOut = () => {
     void signOutFirebase();
+    clearOfflineStudentSnapshot();
     setAuthUser(null);
     setMustChangePassword(false);
     setTeacherData(null);

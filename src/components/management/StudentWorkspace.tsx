@@ -7,7 +7,7 @@ import {
   Clock,
   Eye,
   FlaskConical,
-  KeyRound,
+  LogOut,
   Play,
   Users,
 } from 'lucide-react';
@@ -41,6 +41,7 @@ interface StudentWorkspaceProps {
   onEnterExamRoom: (assignmentId: string, reviewAttemptId?: string) => void;
   onOpenExperiment: (expId: string) => void;
   onNavigate: (sec: NavSectionId) => void;
+  onLoggedOut?: () => void;
 }
 
 const ACTIVITY_META: Record<ActivityType, { label: string; color: string }> = {
@@ -62,11 +63,9 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({
   onEnterExamRoom,
   onOpenExperiment,
   onNavigate,
+  onLoggedOut,
 }) => {
-  const [joinCode, setJoinCode] = useState('');
   const [taskFilter, setTaskFilter] = useState<'all' | ActivityType>('all');
-  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const unreadNotifs = useMemo(
     () => notifications.filter((n) => !n.readByUids.includes(currentUser.uid)),
@@ -81,22 +80,32 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({
     [assignments, taskFilter]
   );
 
-  const handleJoinClass = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!joinCode.trim()) return;
-    setBusy(true);
-    setMsg(null);
-    try {
-      const res = await lmsApi.joinClassByCode(joinCode.trim());
-      setJoinCode('');
-      setMsg({ type: 'ok', text: `Đã tham gia thành công vào lớp ${res.cls.name}!` });
-      onRefresh();
-    } catch (err: unknown) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Mã lớp không hợp lệ.' });
-    } finally {
-      setBusy(false);
-    }
-  };
+  const teacherNamesText = useMemo(
+    () =>
+      Array.from(new Set(classes.map((c) => c.teacherName).filter(Boolean))).join(', ') ||
+      'Đang cập nhật',
+    [classes]
+  );
+
+  const completedAssignmentCount = useMemo(() => {
+    return assignments.filter((asg) => {
+      if (asg.activityType === 'lab-practice') {
+        return labReports.some(
+          (r) =>
+            r.assignmentId === asg.id ||
+            (asg.experimentId && r.experimentId === asg.experimentId)
+        );
+      }
+      return attempts.some(
+        (a) => a.assignmentId === asg.id && a.status !== 'in_progress'
+      );
+    }).length;
+  }, [assignments, attempts, labReports]);
+
+  const progressPct =
+    assignments.length > 0
+      ? Math.round((completedAssignmentCount / assignments.length) * 100)
+      : 0;
 
   const handleMarkNotifRead = async (id: string) => {
     try {
@@ -317,78 +326,98 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({
   return (
     <div className="space-y-4">
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="space-y-1">
           <div className="text-xs font-bold text-indigo-700 uppercase tracking-wider">
-            Góc Học sinh · {currentUser.studentCode || currentUser.username}
+            Góc Học sinh · Mã học sinh: {currentUser.studentCode || currentUser.username}
           </div>
-          <h1 className="text-xl font-bold text-slate-900 mt-0.5">
+          <h1 className="text-xl font-bold text-slate-900">
             {section === 'student-overview'
-              ? `Xin chào, ${currentUser.displayName}`
+              ? currentUser.displayName
               : 'Bài tập, Kiểm tra & Thi Trực tuyến được giao'}
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Lớp đang theo học: <strong>{classes.map((c) => c.name).join(', ') || 'Chưa tham gia lớp'}</strong>
-          </p>
+          <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+            <span>
+              Lớp đang học:{' '}
+              <strong>{classes.map((c) => c.name).join(', ') || 'Chưa được phân lớp'}</strong>
+            </span>
+            <span>
+              Giáo viên phụ trách: <strong>{teacherNamesText}</strong>
+            </span>
+          </div>
         </div>
 
-        {/* Join Class by Code */}
-        <form onSubmit={handleJoinClass} className="flex items-center gap-2">
-          <div className="relative">
-            <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value)}
-              placeholder="Nhập mã lớp (VD: VL11A1)"
-              className="pl-9 pr-3 py-2 rounded-lg border border-slate-300 text-xs font-mono uppercase"
-            />
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            type="submit"
-            disabled={busy}
-            className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap"
+            type="button"
+            onClick={() => onNavigate('lab-hub')}
+            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
           >
-            Tham gia lớp
+            <FlaskConical className="w-3.5 h-3.5" /> Phòng Lab 2D
           </button>
-        </form>
+          <button
+            type="button"
+            onClick={() => onNavigate('space-3d')}
+            className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+          >
+            Mô phỏng 3D
+          </button>
+          {onLoggedOut && (
+            <button
+              type="button"
+              onClick={async () => {
+                await lmsApi.logout();
+                onLoggedOut();
+              }}
+              className="px-3.5 py-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Đăng xuất
+            </button>
+          )}
+        </div>
       </div>
 
-      {msg && (
-        <div
-          className={`p-3 rounded-xl border text-xs font-medium ${
-            msg.type === 'ok'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
-          }`}
-        >
-          {msg.text}
-        </div>
-      )}
-
       {section === 'student-overview' && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="text-xs text-slate-500 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-sky-600" /> Lớp tham gia
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-sky-600" /> Lớp đang học
+              </div>
+              <div className="text-2xl font-extrabold font-mono text-slate-900 mt-1">{classes.length}</div>
             </div>
-            <div className="text-2xl font-extrabold font-mono text-slate-900 mt-1">{classes.length}</div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5 text-indigo-600" /> Nhiệm vụ được giao
+              </div>
+              <div className="text-2xl font-extrabold font-mono text-indigo-700 mt-1">{assignments.length}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                <FlaskConical className="w-3.5 h-3.5 text-emerald-600" /> Báo cáo thực hành
+              </div>
+              <div className="text-2xl font-extrabold font-mono text-emerald-700 mt-1">{labReports.length}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5 text-amber-600" /> Thông báo mới
+              </div>
+              <div className="text-2xl font-extrabold font-mono text-amber-700 mt-1">{unreadNotifs.length}</div>
+            </div>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="text-xs text-slate-500 flex items-center gap-1.5">
-              <BookOpen className="w-3.5 h-3.5 text-indigo-600" /> Nhiệm vụ được giao
+
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span className="text-slate-700">Tiến độ hoàn thành nhiệm vụ</span>
+              <span className="font-mono text-indigo-700">
+                {completedAssignmentCount}/{assignments.length} ({progressPct}%)
+              </span>
             </div>
-            <div className="text-2xl font-extrabold font-mono text-indigo-700 mt-1">{assignments.length}</div>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="text-xs text-slate-500 flex items-center gap-1.5">
-              <FlaskConical className="w-3.5 h-3.5 text-emerald-600" /> Báo cáo thực hành
+            <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full bg-indigo-600 transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
             </div>
-            <div className="text-2xl font-extrabold font-mono text-emerald-700 mt-1">{labReports.length}</div>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="text-xs text-slate-500 flex items-center gap-1.5">
-              <Bell className="w-3.5 h-3.5 text-amber-600" /> Thông báo mới
-            </div>
-            <div className="text-2xl font-extrabold font-mono text-amber-700 mt-1">{unreadNotifs.length}</div>
           </div>
         </div>
       )}
@@ -419,7 +448,7 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({
       {/* Assignments Grid */}
       {filteredAssignments.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">
-          Chưa có nhiệm vụ nào ở mục này. Nếu em vừa nhận mã lớp từ giáo viên, hãy nhập mã lớp ở góc trên để tham gia!
+          Hiện chưa có nhiệm vụ nào được giao cho lớp của em. Vui lòng liên hệ giáo viên nếu chưa thấy lớp học.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
