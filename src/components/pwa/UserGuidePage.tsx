@@ -328,6 +328,30 @@ export const UserGuidePage: React.FC<UserGuidePageProps> = ({ onNavigate }) => {
         </div>
       </section>
 
+      {/* Phân tách rõ Hướng dẫn Dành cho Giáo viên & Dành cho Học sinh */}
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+          <h2 className="text-base font-bold text-slate-900">Dành cho Giáo viên</h2>
+          <ul className="list-disc list-inside space-y-1.5 text-xs text-slate-700 leading-relaxed">
+            <li><strong>Tìm mô phỏng &amp; trình chiếu:</strong> Dùng thanh tìm kiếm nhanh trên cùng, lọc theo lớp 10–11–12 và bật chế độ toàn màn hình khi chiếu máy chiếu 16:9.</li>
+            <li><strong>Thực hành &amp; phân tích thực nghiệm:</strong> Dùng <em>Thí nghiệm ảo 2D/3D</em>, <em>Dao động kí &amp; Âm</em>, <em>Cảm biến điện thoại</em> và <em>Phân tích video</em>.</li>
+            <li><strong>Giảng dạy tương tác:</strong> Mở <em>Bảng giảng dạy</em> (có MathLive), <em>Trò chơi Vật lý</em> (5 chế độ từ ngân hàng câu hỏi) và <em>Thẻ ABCD xoay</em> (in khổ A4).</li>
+            <li><strong>Khảo thí &amp; Trộn đề 2025:</strong> Thiết lập ma trận, bảng đặc tả, trộn nhiều mã đề Fisher–Yates theo seed, xuất DOCX/PDF/XLSX/ZIP.</li>
+            <li><strong>Xuất học liệu SCORM 1.2:</strong> Ở mỗi bài học trong Vật lý 10–11–12, nhấn <em>Xuất SCORM 1.2</em> để đóng gói ZIP tích hợp Moodle/Canvas.</li>
+          </ul>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+          <h2 className="text-base font-bold text-slate-900">Dành cho Học sinh</h2>
+          <ul className="list-disc list-inside space-y-1.5 text-xs text-slate-700 leading-relaxed">
+            <li><strong>Tự học không cần chờ tài khoản:</strong> Khám phá ngay bài học Vật lý 10–11–12, Phòng Lab 2D/3D, Bộ giải từng bước và Đổi đơn vị SI.</li>
+            <li><strong>Thao tác mô phỏng:</strong> Kéo thanh trượt, khóa biến, nhấn <em>Ghi số liệu</em>, đọc đồ thị thời gian thực và xuất CSV.</li>
+            <li><strong>Tham gia lớp &amp; nộp bài:</strong> Đăng nhập ở góc trên để nhận bài tập, làm bài kiểm tra trực tuyến và gửi báo cáo thực hành.</li>
+            <li><strong>Học ngoại tuyến:</strong> Tải sẵn các gói trong <em>Quản lý dữ liệu ngoại tuyến</em> để mở lại bài học và lưu tiến trình vào IndexedDB ngay cả khi mất mạng.</li>
+          </ul>
+        </div>
+      </section>
+
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
@@ -342,6 +366,13 @@ export const UserGuidePage: React.FC<UserGuidePageProps> = ({ onNavigate }) => {
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold"
         >
           Mở Không gian Mô phỏng 3D
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('physics-benchmark')}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold"
+        >
+          Kiểm chứng 10 bài toán chuẩn Vật lý
         </button>
       </div>
     </div>

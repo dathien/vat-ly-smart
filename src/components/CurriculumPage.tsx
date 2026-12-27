@@ -4,6 +4,7 @@ import {
   Box,
   CheckCircle2,
   ClipboardList,
+  Download,
   FileText,
   FlaskConical,
   GraduationCap,
@@ -19,6 +20,7 @@ import { lmsApi } from '../services/lmsApi';
 import { AuthUserProfile } from '../types/lms';
 import { CurriculumLesson, GradeLevel, KnowledgeType, QuestionItem } from '../types/physics';
 import { renderLatexToHtml, renderRichContentToHtml } from '../utils/mathUtils';
+import { exportLessonAsScorm12Zip } from '../utils/scormExport';
 
 interface CurriculumPageProps {
   grade: GradeLevel;
@@ -263,10 +265,27 @@ export const CurriculumPage: React.FC<CurriculumPageProps> = ({
                   <span className="text-xs font-bold text-sky-700">
                     {activeChapter?.title} · {KNOWLEDGE_LABEL[activeLesson.knowledgeType]}
                   </span>
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                     <span>{lessonExperiments.length} thí nghiệm 2D</span>
                     <span>·</span>
                     <span>{lessonSims.length} mô phỏng 3D</span>
+                    {activeChapter && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void exportLessonAsScorm12Zip({
+                            grade,
+                            chapter: activeChapter,
+                            lesson: activeLesson,
+                            bookSeries: curriculum.bookSeries,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-200 bg-white hover:bg-sky-50 text-sky-700 font-semibold text-[11px] ml-1"
+                        title="Xuất gói bài học chuẩn SCORM 1.2 (imsmanifest.xml + LMS API)"
+                      >
+                        <Download className="w-3 h-3" /> Xuất SCORM 1.2
+                      </button>
+                    )}
                   </div>
                 </div>
                 <h2 className="text-lg font-extrabold text-slate-900">

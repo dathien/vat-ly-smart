@@ -22,6 +22,13 @@ import { CircuitStudio } from './components/studios/CircuitStudio';
 import { ElectricFieldLab } from './components/studios/ElectricFieldLab';
 import { MeasurementLab } from './components/studios/MeasurementLab';
 import { OpticalBenchStudio } from './components/studios/OpticalBenchStudio';
+import { PowerGridStudio } from './components/studios/PowerGridStudio';
+import { ABCDCardScannerPage } from './components/teaching/ABCDCardScannerPage';
+import { PhysicsGamesHub } from './components/teaching/PhysicsGamesHub';
+import { OscilloscopeAudioLab } from './components/tools/OscilloscopeAudioLab';
+import { PhysicsBenchmarkPage } from './components/tools/PhysicsBenchmarkPage';
+import { SensorLabPage } from './components/tools/SensorLabPage';
+import { VideoMotionTracker } from './components/tools/VideoMotionTracker';
 import {
   INITIAL_EXAM_PAPERS,
   INITIAL_RESULTS,
@@ -648,6 +655,20 @@ export default function App() {
         );
       case 'user-guide':
         return <UserGuidePage onNavigate={safeNavigate} />;
+      case 'oscilloscope':
+        return <OscilloscopeAudioLab />;
+      case 'sensor-lab':
+        return <SensorLabPage />;
+      case 'video-tracker':
+        return <VideoMotionTracker />;
+      case 'power-grid':
+        return <PowerGridStudio />;
+      case 'physics-games':
+        return <PhysicsGamesHub questions={questions} />;
+      case 'abcd-cards':
+        return <ABCDCardScannerPage />;
+      case 'physics-benchmark':
+        return <PhysicsBenchmarkPage />;
       default:
         return null;
     }

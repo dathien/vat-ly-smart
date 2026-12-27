@@ -564,4 +564,11 @@ export type NavSectionId =
   | 'student-notifications'
   | 'offline-manager'
   | 'user-guide'
+  | 'oscilloscope'
+  | 'sensor-lab'
+  | 'video-tracker'
+  | 'power-grid'
+  | 'physics-games'
+  | 'abcd-cards'
+  | 'physics-benchmark'
   | 'account';
