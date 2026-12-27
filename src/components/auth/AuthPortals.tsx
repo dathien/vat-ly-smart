@@ -1,20 +1,21 @@
 import React, { useState } from 'react';
 import {
   CheckCircle2,
+  Eye,
+  EyeOff,
   GraduationCap,
   KeyRound,
   LogIn,
   LogOut,
   ShieldCheck,
   UserCheck,
-  UserPlus,
+  WifiOff,
   XCircle,
 } from 'lucide-react';
 import {
   auth,
   linkEmailPasswordToCurrentFirebaseUser,
   linkGoogleToCurrentFirebaseUser,
-  registerWithEmailFirebase,
   signInWithEmailFirebase,
   signInWithGoogleFirebase,
   signOutFirebase,
@@ -28,7 +29,6 @@ interface AuthPortalsProps {
   mustChangePassword?: boolean;
   onAuthenticated: (user: AuthUserProfile, mustChangePassword?: boolean) => void;
   onLoggedOut: () => void;
-  compact?: boolean;
 }
 
 export const AuthPortals: React.FC<AuthPortalsProps> = ({
@@ -36,71 +36,67 @@ export const AuthPortals: React.FC<AuthPortalsProps> = ({
   mustChangePassword,
   onAuthenticated,
   onLoggedOut,
-  compact = false,
 }) => {
-  const [selectedPortal, setSelectedPortal] = useState<'student' | 'teacher'>('student');
-  const [teacherMode, setTeacherMode] = useState<'login' | 'register'>('login');
-
   // Student login ONLY: Full Name + Teacher-issued Student Code
   const [studentFullName, setStudentFullName] = useState('');
   const [studentCode, setStudentCode] = useState('');
+  const [studentBusy, setStudentBusy] = useState(false);
+  const [studentError, setStudentError] = useState<string | null>(null);
 
-  // Teacher login / pending registration
+  // Teacher login: Email/Username + Password (+ Google Sign-In)
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [regName, setRegName] = useState('');
-  const [regUsername, setRegUsername] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regSchoolNote, setRegSchoolNote] = useState('');
-
-  const [busy, setBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [teacherBusy, setTeacherBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [teacherError, setTeacherError] = useState<string | null>(null);
 
   const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
+  const anyTeacherBusy = teacherBusy || googleBusy;
 
   const handleStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setInfoMsg(null);
+    setStudentError(null);
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setErrorMsg(
-        'Đang ngoại tuyến — Đăng nhập học sinh cần kết nối Internet. Các Phòng Lab 2D/3D và học liệu đã tải vẫn sử dụng bình thường.'
+      setStudentError(
+        'Đang ngoại tuyến — Đăng nhập học sinh cần kết nối Internet.'
       );
       return;
     }
     if (!studentFullName.trim() || !studentCode.trim()) {
-      setErrorMsg('Vui lòng nhập đầy đủ họ và tên cùng mã học sinh.');
+      setStudentError('Vui lòng nhập đầy đủ họ và tên cùng mã học sinh.');
       return;
     }
-    setBusy(true);
+    setStudentBusy(true);
     try {
       const res = await lmsApi.studentLogin(studentFullName, studentCode);
       onAuthenticated(res.user, false);
     } catch (err: unknown) {
-      setErrorMsg(
+      setStudentError(
         err instanceof Error
           ? err.message
           : 'Thông tin đăng nhập chưa chính xác. Vui lòng kiểm tra lại hoặc liên hệ giáo viên.'
       );
     } finally {
-      setBusy(false);
+      setStudentBusy(false);
     }
   };
 
   const handleTeacherLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setInfoMsg(null);
+    setTeacherError(null);
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setErrorMsg(
-        'Đang ngoại tuyến — Đăng nhập giáo viên cần Internet. Các Phòng Lab 2D/3D và học liệu đã tải vẫn sử dụng bình thường.'
+      setTeacherError(
+        'Đang ngoại tuyến — Đăng nhập giáo viên cần kết nối Internet.'
       );
       return;
     }
-    setBusy(true);
     const idTrim = identifier.trim();
+    if (!idTrim || !password) {
+      setTeacherError('Vui lòng nhập đầy đủ tài khoản và mật khẩu.');
+      return;
+    }
+    setTeacherBusy(true);
     try {
       let res;
       if (idTrim.includes('@')) {
@@ -130,86 +126,34 @@ export const AuthPortals: React.FC<AuthPortalsProps> = ({
       if (res.user.role !== 'teacher' && res.user.role !== 'admin') {
         await signOutFirebase();
         await lmsApi.logout();
-        setErrorMsg(
-          'Tài khoản này không có quyền truy cập Cổng Giáo viên.'
-        );
+        setTeacherError('Tài khoản này không có quyền truy cập Góc Giáo viên.');
         return;
       }
       void trySyncAuthProfileToFirestore(res.user);
       onAuthenticated(res.user, res.mustChangePassword);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Đăng nhập thất bại.');
+      setTeacherError(err instanceof Error ? err.message : 'Đăng nhập thất bại.');
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleTeacherRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setInfoMsg(null);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setErrorMsg('Đang ngoại tuyến — Không thể gửi đăng ký giáo viên khi chưa có Internet.');
-      return;
-    }
-    setBusy(true);
-    const cleanEmail = regEmail.trim();
-    try {
-      let res;
-      if (cleanEmail) {
-        const fb = await registerWithEmailFirebase(cleanEmail, regPassword, regName.trim());
-        res = await lmsApi.loginFirebaseTeacher({
-          idToken: fb.idToken,
-          displayName: regName.trim(),
-          username: regUsername.trim(),
-          schoolOrNote: regSchoolNote.trim(),
-          isRegistration: true,
-        });
-      } else {
-        res = await lmsApi.registerTeacher({
-          displayName: regName.trim(),
-          username: regUsername.trim(),
-          email: '',
-          password: regPassword,
-          schoolOrNote: regSchoolNote.trim(),
-        });
-      }
-
-      if (res.pendingApproval) {
-        await signOutFirebase();
-        setInfoMsg(
-          res.message ||
-            'Đã gửi yêu cầu tài khoản Giáo viên. Quản trị viên sẽ phê duyệt trước khi cấp quyền.'
-        );
-        setTeacherMode('login');
-      } else if (res.user) {
-        void trySyncAuthProfileToFirestore(res.user);
-        onAuthenticated(res.user, false);
-      }
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Đăng ký không thành công.');
-    } finally {
-      setBusy(false);
+      setTeacherBusy(false);
     }
   };
 
   const handleGoogleTeacherSignIn = async () => {
-    setErrorMsg(null);
-    setInfoMsg(null);
+    setTeacherError(null);
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setErrorMsg('Đang ngoại tuyến — Đăng nhập Google lần đầu yêu cầu kết nối Internet.');
+      setTeacherError('Đang ngoại tuyến — Đăng nhập Google cần kết nối Internet.');
       return;
     }
-    setBusy(true);
+    setGoogleBusy(true);
     try {
       const fb = await signInWithGoogleFirebase();
       const res = await lmsApi.loginGoogleTeacher(fb.idToken);
       void trySyncAuthProfileToFirestore(res.user);
       onAuthenticated(res.user, false);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Xác thực Google chưa hoàn tất.');
+      setTeacherError(err instanceof Error ? err.message : 'Xác thực Google chưa hoàn tất.');
     } finally {
-      setBusy(false);
+      setGoogleBusy(false);
     }
   };
 
@@ -253,9 +197,9 @@ export const AuthPortals: React.FC<AuthPortalsProps> = ({
               await lmsApi.logout();
               onLoggedOut();
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-semibold whitespace-nowrap"
           >
-            <LogOut className="w-3.5 h-3.5" /> Đăng xuất
+            <LogOut className="w-4 h-4" /> Đăng xuất
           </button>
         </div>
       </div>
@@ -263,345 +207,233 @@ export const AuthPortals: React.FC<AuthPortalsProps> = ({
   }
 
   return (
-    <section className="space-y-4">
+    <section aria-labelledby="login-portal-heading" className="w-full space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-sky-600" />
-          Cổng đăng nhập Hệ thống
+        <h2
+          id="login-portal-heading"
+          className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2.5"
+        >
+          <ShieldCheck className="w-6 h-6 text-sky-600 shrink-0" />
+          Cổng đăng nhập hệ thống
         </h2>
-        <span className="text-xs text-slate-500">
-          {isOfflineNow
-            ? 'Đang ngoại tuyến · Đăng nhập tài khoản cần kết nối Internet'
-            : 'Học sinh dùng Họ tên & Mã học sinh do giáo viên cấp · Giáo viên đăng nhập bảo mật'}
-        </span>
+        {isOfflineNow && (
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1 rounded-lg">
+            <WifiOff className="w-4 h-4 shrink-0" />
+            Đang ngoại tuyến · Cần Internet để đăng nhập
+          </span>
+        )}
       </div>
 
-      {/* 2 Role Portal Switch Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Góc Học sinh */}
-        <div
-          onClick={() => {
-            setSelectedPortal('student');
-            setErrorMsg(null);
-            setInfoMsg(null);
-          }}
-          className={`cursor-pointer bg-white rounded-2xl p-5 border transition-colors flex flex-col justify-between gap-3 ${
-            selectedPortal === 'student'
-              ? 'border-indigo-500 ring-2 ring-indigo-100'
-              : 'border-slate-200 hover:border-indigo-300'
-          }`}
-        >
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-indigo-700 uppercase tracking-wider">
+      {/* 2 balanced login cards: Student (left / first on mobile), Teacher (right) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
+        {/* Khung bên trái – GÓC HỌC SINH */}
+        <article className="bg-white border border-indigo-200 border-t-4 border-t-indigo-600 rounded-2xl p-6 shadow-sm flex flex-col h-full">
+          <div className="flex items-start justify-between gap-3 mb-5">
+            <div className="space-y-1">
+              <h3 className="text-base sm:text-lg font-bold tracking-wide text-indigo-700 uppercase">
                 GÓC HỌC SINH
-              </span>
-              <GraduationCap className="w-5 h-5 text-indigo-600" />
+              </h3>
+              <p className="text-sm sm:text-[15px] text-slate-600">
+                Sử dụng tài khoản do giáo viên cấp.
+              </p>
             </div>
-            <h3 className="text-base font-bold text-slate-900">Đăng nhập học sinh</h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Sử dụng họ và tên, mã học sinh do giáo viên cấp.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedPortal('student');
-                setErrorMsg(null);
-                setInfoMsg(null);
-              }}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
-                selectedPortal === 'student'
-                  ? 'bg-indigo-600 text-white'
-                  : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              Đăng nhập học sinh
-            </button>
-          </div>
-        </div>
-
-        {/* Góc Giáo viên */}
-        <div
-          onClick={() => {
-            setSelectedPortal('teacher');
-            setErrorMsg(null);
-            setInfoMsg(null);
-          }}
-          className={`cursor-pointer bg-white rounded-2xl p-5 border transition-colors flex flex-col justify-between gap-3 ${
-            selectedPortal === 'teacher'
-              ? 'border-sky-500 ring-2 ring-sky-100'
-              : 'border-slate-200 hover:border-sky-300'
-          }`}
-        >
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-sky-700 uppercase tracking-wider">
-                GÓC GIÁO VIÊN
-              </span>
-              <ShieldCheck className="w-5 h-5 text-sky-600" />
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
+              <GraduationCap className="w-5 h-5" />
             </div>
-            <h3 className="text-base font-bold text-slate-900">
-              Giảng dạy, Quản lý lớp & Ra đề
-            </h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Quản lý danh sách học sinh, cấp mã đăng nhập, giao bài, giám sát thi và chấm điểm.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedPortal('teacher');
-                setErrorMsg(null);
-                setInfoMsg(null);
-              }}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
-                selectedPortal === 'teacher'
-                  ? 'bg-sky-600 text-white'
-                  : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              Đăng nhập Giáo viên
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedPortal('teacher');
-                void handleGoogleTeacherSignIn();
-              }}
-              className="px-3.5 py-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 text-xs font-semibold whitespace-nowrap"
-            >
-              Google Giáo viên
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Form Panel */}
-      {!compact && selectedPortal === 'student' && (
-        <div className="bg-white border border-indigo-200 rounded-2xl p-6 max-w-2xl space-y-4">
-          <div className="space-y-1 border-b border-slate-100 pb-3">
-            <h3 className="text-base font-bold text-slate-900">Đăng nhập học sinh</h3>
-            <p className="text-xs text-slate-600">
-              Sử dụng họ và tên, mã học sinh do giáo viên cấp.
-            </p>
           </div>
 
-          {errorMsg && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium">
-              {errorMsg}
+          {studentError && (
+            <div
+              role="alert"
+              className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-800 font-medium"
+            >
+              {studentError}
             </div>
           )}
 
-          <form onSubmit={handleStudentLogin} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="student-full-name"
-                  className="text-xs font-semibold text-slate-700 block"
-                >
-                  Họ và tên học sinh
-                </label>
-                <input
-                  id="student-full-name"
-                  type="text"
-                  required
-                  autoComplete="name"
-                  value={studentFullName}
-                  onChange={(e) => setStudentFullName(e.target.value)}
-                  placeholder="Nguyễn Văn An"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="student-code"
-                  className="text-xs font-semibold text-slate-700 block"
-                >
-                  Mã học sinh
-                </label>
-                <input
-                  id="student-code"
-                  type="text"
-                  required
-                  autoComplete="off"
-                  value={studentCode}
-                  onChange={(e) => setStudentCode(e.target.value)}
-                  placeholder="HS1101"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm font-mono uppercase focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full sm:w-auto min-h-[42px] px-6 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap"
-            >
-              <LogIn className="w-4 h-4" />
-              {busy ? 'Đang kiểm tra...' : 'Đăng nhập hệ thống'}
-            </button>
-          </form>
-
-          <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
-            “Liên hệ giáo viên nếu chưa có hoặc quên mã học sinh.”
-          </p>
-        </div>
-      )}
-
-      {!compact && selectedPortal === 'teacher' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div className="text-sm font-bold text-slate-900">
-              Cổng Giáo viên —{' '}
-              {teacherMode === 'login' ? 'Đăng nhập bằng tài khoản nội bộ' : 'Đăng ký tài khoản Giáo viên mới'}
-            </div>
-            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
-              <button
-                type="button"
-                onClick={() => {
-                  setTeacherMode('login');
-                  setErrorMsg(null);
-                }}
-                className={`px-3 py-1 rounded-md text-xs font-semibold ${
-                  teacherMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                }`}
+          <form onSubmit={handleStudentLogin} className="flex-1 flex flex-col gap-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="student-full-name"
+                className="block text-sm font-semibold text-slate-700"
               >
-                Đăng nhập
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTeacherMode('register');
-                  setErrorMsg(null);
-                }}
-                className={`px-3 py-1 rounded-md text-xs font-semibold ${
-                  teacherMode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                }`}
+                Họ và tên học sinh
+              </label>
+              <input
+                id="student-full-name"
+                name="studentFullName"
+                type="text"
+                required
+                autoComplete="name"
+                value={studentFullName}
+                onChange={(e) => setStudentFullName(e.target.value)}
+                placeholder="Nhập họ và tên đầy đủ"
+                className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="student-code"
+                className="block text-sm font-semibold text-slate-700"
               >
-                Đăng ký giáo viên
-              </button>
+                Mã học sinh
+              </label>
+              <input
+                id="student-code"
+                name="studentCode"
+                type="text"
+                required
+                autoComplete="off"
+                value={studentCode}
+                onChange={(e) => setStudentCode(e.target.value)}
+                placeholder="Ví dụ: HS1101"
+                className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-[15px] font-mono uppercase text-slate-900 placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500"
+              />
             </div>
-          </div>
 
-          {errorMsg && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium">
-              {errorMsg}
-            </div>
-          )}
-          {infoMsg && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
-              {infoMsg}
-            </div>
-          )}
-
-          {teacherMode === 'login' ? (
-            <form onSubmit={handleTeacherLogin} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">
-                  Email hoặc Tên đăng nhập
-                </label>
-                <input
-                  required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="VD: dathien2412@gmail.com"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-sky-500"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Mật khẩu</label>
-                <input
-                  required
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Nhập mật khẩu..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-sky-500"
-                />
-              </div>
+            <div className="mt-auto pt-2 space-y-2.5">
               <button
                 type="submit"
-                disabled={busy}
-                className="min-h-[40px] px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                disabled={studentBusy}
+                className="w-full h-11 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
               >
-                <LogIn className="w-4 h-4" />
-                {busy ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}
+                <LogIn className="w-4 h-4 shrink-0" />
+                {studentBusy ? 'Đang kiểm tra...' : 'Đăng nhập học sinh'}
               </button>
-            </form>
-          ) : (
-            <form onSubmit={handleTeacherRegister} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Họ và tên *</label>
+
+              <p className="text-sm text-slate-500 text-center min-h-[44px] flex items-center justify-center">
+                Liên hệ giáo viên nếu quên mã học sinh.
+              </p>
+            </div>
+          </form>
+        </article>
+
+        {/* Khung bên phải – GÓC GIÁO VIÊN */}
+        <article className="bg-white border border-sky-200 border-t-4 border-t-sky-600 rounded-2xl p-6 shadow-sm flex flex-col h-full">
+          <div className="flex items-start justify-between gap-3 mb-5">
+            <div className="space-y-1">
+              <h3 className="text-base sm:text-lg font-bold tracking-wide text-sky-700 uppercase">
+                GÓC GIÁO VIÊN
+              </h3>
+              <p className="text-sm sm:text-[15px] text-slate-600">
+                Giảng dạy, quản lý lớp, ra đề và chấm điểm.
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-100 flex items-center justify-center text-sky-600 shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+          </div>
+
+          {teacherError && (
+            <div
+              role="alert"
+              className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-800 font-medium"
+            >
+              {teacherError}
+            </div>
+          )}
+
+          <form onSubmit={handleTeacherLogin} className="flex-1 flex flex-col gap-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="teacher-identifier"
+                className="block text-sm font-semibold text-slate-700"
+              >
+                Email hoặc tên đăng nhập
+              </label>
+              <input
+                id="teacher-identifier"
+                name="teacherIdentifier"
+                type="text"
+                required
+                autoComplete="username"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="Nhập email hoặc tên đăng nhập"
+                className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-100 focus:border-sky-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="teacher-password"
+                className="block text-sm font-semibold text-slate-700"
+              >
+                Mật khẩu
+              </label>
+              <div className="relative">
                 <input
+                  id="teacher-password"
+                  name="teacherPassword"
+                  type={showPassword ? 'text' : 'password'}
                   required
-                  value={regName}
-                  onChange={(e) => setRegName(e.target.value)}
-                  placeholder="Nguyễn Thị B"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Nhập mật khẩu"
+                  className="w-full h-11 pl-3.5 pr-11 rounded-lg border border-slate-300 bg-white text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-100 focus:border-sky-500"
                 />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Tên đăng nhập *</label>
-                <input
-                  required
-                  value={regUsername}
-                  onChange={(e) => setRegUsername(e.target.value)}
-                  placeholder="nguyenthib"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Email</label>
-                <input
-                  type="email"
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  placeholder="email@truong.edu.vn"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Mật khẩu (≥ 6 ký tự) *</label>
-                <input
-                  required
-                  minLength={6}
-                  type="password"
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="Tối thiểu 6 ký tự"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Đơn vị / Ghi chú xác minh</label>
-                <input
-                  value={regSchoolNote}
-                  onChange={(e) => setRegSchoolNote(e.target.value)}
-                  placeholder="Trường THPT ... - Tổ Vật lý"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                />
-              </div>
-              <div className="flex items-end">
                 <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full min-h-[40px] px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  className="absolute right-0 top-0 h-11 w-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-700 rounded-r-lg focus:outline-none focus:ring-2 focus:ring-sky-200"
                 >
-                  <UserPlus className="w-4 h-4" />
-                  Gửi đăng ký chờ duyệt
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
                 </button>
               </div>
-            </form>
-          )}
-        </div>
-      )}
+            </div>
+
+            <div className="mt-auto pt-2 space-y-2.5">
+              <button
+                type="submit"
+                disabled={anyTeacherBusy}
+                className="w-full h-11 px-4 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <LogIn className="w-4 h-4 shrink-0" />
+                {teacherBusy ? 'Đang xác thực...' : 'Đăng nhập giáo viên'}
+              </button>
+
+              <button
+                type="button"
+                disabled={anyTeacherBusy}
+                onClick={handleGoogleTeacherSignIn}
+                className="w-full h-11 px-4 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 disabled:opacity-60 text-sky-800 text-[15px] font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <svg
+                  className="w-4 h-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                  />
+                </svg>
+                {googleBusy ? 'Đang kết nối Google...' : 'Đăng nhập bằng Google'}
+              </button>
+            </div>
+          </form>
+        </article>
+      </div>
     </section>
   );
 };

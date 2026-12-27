@@ -1,5 +1,4 @@
 import React from 'react';
-import { ShieldAlert } from 'lucide-react';
 import { StudentDashboardData, TeacherBootstrapData } from '../../services/lmsApi';
 import { AuthUserProfile } from '../../types/lms';
 import { ExamPaper, ExamSet, NavSectionId, QuestionItem } from '../../types/physics';
@@ -64,13 +63,7 @@ export const ManagementSuite: React.FC<ManagementSuiteProps> = ({
   // Unauthenticated gate -> show Góc Học sinh / Góc Giáo viên login portals
   if (!authUser) {
     return (
-      <div className="space-y-4">
-        <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-center gap-3 text-sm text-sky-950">
-          <ShieldAlert className="w-5 h-5 text-sky-700 shrink-0" />
-          <span>
-            Học sinh đăng nhập bằng <strong>Họ và tên</strong> cùng <strong>Mã học sinh</strong> do giáo viên cấp. Giáo viên đăng nhập qua <strong>Góc Giáo viên</strong>.
-          </span>
-        </div>
+      <div className="w-full max-w-5xl mx-auto py-2 sm:py-6">
         <AuthPortals
           currentUser={null}
           onAuthenticated={onAuthenticated}
